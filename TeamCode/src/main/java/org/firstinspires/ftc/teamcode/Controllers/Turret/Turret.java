@@ -44,15 +44,15 @@ public class Turret {
     /**
      * 大球发射器旋转中心在地面的投影，在相对坐标系中的坐标（英寸）。
      * 相对坐标系（RoadRunner）：x 指向车头，y 指向车体左侧。
-     * 自动瞄准解算发射器实际位置时使用。todo: 实机标定。
+     * 自动瞄准解算发射器实际位置时使用。
      */
-    public static Vector2D RelPosBig = new Vector2D(0, 0);
+    public static Vector2D RelPosBig = new Vector2D(-2.362, -4.173);
 
     /**
      * 小球发射器旋转中心在地面的投影，在相对坐标系中的坐标（英寸）。
-     * 自动瞄准解算发射器实际位置时使用。todo: 实机标定。
+     * 自动瞄准解算发射器实际位置时使用。
      */
-    public static Vector2D RelPosSmall = new Vector2D(0, 0);
+    public static Vector2D RelPosSmall = new Vector2D(-2.362, 4.567);
 
     /**
      * 自动发射时扳机的最短连续释放时间 (秒)。
