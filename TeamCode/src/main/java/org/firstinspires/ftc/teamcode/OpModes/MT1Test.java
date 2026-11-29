@@ -25,7 +25,7 @@ import java.util.List;
  * 均值（位置取算术平均，朝向取圆周平均）并显示在 telemetry。
  *
  * <p><b>防跳变测试</b>：逐帧计算 MT1 修正位姿与上一帧的差量，并按本帧
- * {@link MT1Localizer#isEkfUpdateRejected()}（是否扫到 HIVE 估算侧的对侧 TAG）
+ * {@link MT1Localizer#isEkfUpdateRejected()}（HIVE 读数为 MIDDLE，或扫到 HIVE 估算侧的对侧 TAG）
  * 分类统计「接受帧 / 拒收帧」各自的跳变次数与最大步长。
  * 预期现象：拒收帧上可能出现大跳变，但接受帧不应出现跳变；
  * 同时拒收帧仍照常输出 hive 倾角与状态。按 <b>B</b> 清零统计。
@@ -138,7 +138,9 @@ public class MT1Test extends LinearOpMode {
             telemetry.addLine();
             telemetry.addLine("--- Anti-Jump Test ---");
             telemetry.addData("EKF update rejected", mt1.isEkfUpdateRejected()
-                    ? "YES (opposite-side tag)" : "no");
+                    ? (mt1.getHiveState() == MT1Localizer.HiveState.MIDDLE
+                        ? "YES (middle)" : "YES (opposite-side tag)")
+                    : "no");
             telemetry.addData("Hive output while rejected", mt1.isEkfUpdateRejected()
                     ? mt1.getHiveState() + " / " + String.format("%.2f", Math.toDegrees(mt1.getHiveAngle())) + " deg"
                     : "-");

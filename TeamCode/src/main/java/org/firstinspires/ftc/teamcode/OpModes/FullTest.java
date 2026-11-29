@@ -262,10 +262,13 @@ public class FullTest extends LinearOpMode {
 
             telemetry.addData("Aim goal side", RobotPosition.getInstance().isGoalDown()
                     ? "AUDIENCE_DOWN" : "AUDIENCE_UP");
-            // 扫到 HIVE 估算侧的对侧 TAG 时该帧位姿被拒绝进入 EKF（hive 观测仍照常输出）
+            // 扫到 HIVE 估算侧的对侧 TAG、或 HIVE 读数为 MIDDLE 时该帧位姿被拒绝进入 EKF
+            // （hive 观测仍照常输出），两种原因分开显示
+            MT1Localizer mt1Now = RobotPosition.getInstance().getFusionLocalizer().getMT1();
             telemetry.addData("EKF update rejected",
-                    RobotPosition.getInstance().getFusionLocalizer().getMT1().isEkfUpdateRejected()
-                            ? "YES (opposite-side tag)" : "no");
+                    !mt1Now.isEkfUpdateRejected() ? "no"
+                            : (mt1Now.getHiveState() == MT1Localizer.HiveState.MIDDLE
+                                    ? "YES (middle)" : "YES (opposite-side tag)"));
 
             chassis.telemetry();
             sweeper.setTelemetry();
@@ -302,6 +305,9 @@ public class FullTest extends LinearOpMode {
      * 启动阶段的视觉均值校准：等待按 A 后采集 {@link #CALIB_DURATION_MS} 毫秒内的 MT1
      * 均值位姿（位置算术平均，朝向圆周平均）。
      *
+     * <p>可用帧判据与 EKF 门控同口径：{@code isValid() && isHiveEstimated() && !isEkfUpdateRejected()}，
+     * 即 HIVE 读数为 MIDDLE 或混入对侧 TAG 的帧不计入均值。
+     *
      * <p>采样窗口内没有任何有效帧时提示重按 A，不会退回 {@code HypParams.ResetPoseRed}。
      * 校准期间底盘保持静止，但仍每帧调用 {@link RobotPosition#update()}，
      * 由融合定位器内部推进 Pinpoint 并拉取最新 MT1 结果。
@@ -316,7 +322,8 @@ public class FullTest extends LinearOpMode {
             chassis.update(0, 0, 0);
             RobotPosition.getInstance().update();
 
-            boolean usable = mt1.isValid() && mt1.isHiveEstimated();
+            // 与 EKF 门控同口径：解算成功且未被拒（MIDDLE / 对侧 TAG 帧的位姿不进均值）
+            boolean usable = mt1.isValid() && mt1.isHiveEstimated() && !mt1.isEkfUpdateRejected();
             addCalibrationTelemetry(mt1, usable ? mt1.getPose() : null, samples, -1);
 
             boolean a = gamepad1.a;
@@ -339,8 +346,8 @@ public class FullTest extends LinearOpMode {
     /**
      * 立即采集 {@link #CALIB_DURATION_MS} 毫秒的视觉均值位姿（不等待按键）。
      *
-     * @return 位置算术平均 / 朝向圆周平均的位姿；采样窗口内无任何 HIVE 有效帧时返回
-     *         {@code null}（调用方应保持原位姿）
+     * @return 位置算术平均 / 朝向圆周平均的位姿；采样窗口内没有任何「解算成功且未被 EKF 拒绝」的
+     *         帧时返回 {@code null}（调用方应保持原位姿）
      */
     private Pose2d sampleVisionMean() {
         MT1Localizer mt1 = RobotPosition.getInstance().getFusionLocalizer().getMT1();
@@ -354,7 +361,8 @@ public class FullTest extends LinearOpMode {
             RobotPosition.getInstance().update();
 
             long elapsed = System.currentTimeMillis() - startMs;
-            boolean usable = mt1.isValid() && mt1.isHiveEstimated();
+            // 与 EKF 门控同口径：解算成功且未被拒（MIDDLE / 对侧 TAG 帧的位姿不进均值）
+            boolean usable = mt1.isValid() && mt1.isHiveEstimated() && !mt1.isEkfUpdateRejected();
             if (usable && elapsed < CALIB_DURATION_MS) {
                 samples.add(mt1.getPose());
             }
@@ -380,7 +388,7 @@ public class FullTest extends LinearOpMode {
         if (usablePose != null) {
             telemetry.addData("Live pose", formatPose(usablePose));
         } else {
-            telemetry.addLine("No valid pose (need valid + hiveEstimated)");
+            telemetry.addLine("No valid pose (need valid + hiveEstimated + not EKF-rejected)");
         }
         telemetry.addData("Tag Count", mt1.getTagCount());
         telemetry.addData("Tag Ids", mt1.getTagIds());

@@ -616,7 +616,8 @@ public class AimModelCalibrationTuner extends LinearOpMode {
             chassis.update(0, 0, 0);
             RobotPosition.getInstance().update();
 
-            boolean usable = mt1.isValid() && mt1.isHiveEstimated();
+            // 与 EKF 门控同口径：解算成功且未被拒（MIDDLE / 对侧 TAG 帧的位姿不进均值）
+            boolean usable = mt1.isValid() && mt1.isHiveEstimated() && !mt1.isEkfUpdateRejected();
             addCalibrationTelemetry(mt1, usable ? mt1.getPose() : null, samples, -1);
 
             boolean a = gamepad1.a;
@@ -657,7 +658,8 @@ public class AimModelCalibrationTuner extends LinearOpMode {
             RobotPosition.getInstance().update();
 
             long elapsed = System.currentTimeMillis() - startMs;
-            boolean usable = mt1.isValid() && mt1.isHiveEstimated();
+            // 与 EKF 门控同口径：解算成功且未被拒（MIDDLE / 对侧 TAG 帧的位姿不进均值）
+            boolean usable = mt1.isValid() && mt1.isHiveEstimated() && !mt1.isEkfUpdateRejected();
             if (usable && elapsed < CALIB_DURATION_MS) {
                 samples.add(mt1.getPose());
             }
@@ -683,7 +685,7 @@ public class AimModelCalibrationTuner extends LinearOpMode {
         if (usablePose != null) {
             telemetry.addData("Live pose", formatPose(usablePose));
         } else {
-            telemetry.addLine("No valid pose (need valid + hiveEstimated)");
+            telemetry.addLine("No valid pose (need valid + hiveEstimated + not EKF-rejected)");
         }
         telemetry.addData("Tag Count", mt1.getTagCount());
         telemetry.addData("Tag Ids", mt1.getTagIds());
