@@ -231,6 +231,10 @@ public class FullTest extends LinearOpMode {
 
             telemetry.addData("Aim goal side", RobotPosition.getInstance().isGoalDown()
                     ? "AUDIENCE_DOWN" : "AUDIENCE_UP");
+            // 扫到 HIVE 估算侧的对侧 TAG 时该帧位姿被拒绝进入 EKF（hive 观测仍照常输出）
+            telemetry.addData("EKF update rejected",
+                    RobotPosition.getInstance().getFusionLocalizer().getMT1().isEkfUpdateRejected()
+                            ? "YES (opposite-side tag)" : "no");
 
             chassis.telemetry();
             sweeper.setTelemetry();
