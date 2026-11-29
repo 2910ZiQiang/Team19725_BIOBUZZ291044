@@ -17,6 +17,7 @@ import org.firstinspires.ftc.robotcore.external.navigation.YawPitchRollAngles;
 import org.firstinspires.ftc.teamcode.Parameter.TeamColor;
 import org.firstinspires.ftc.teamcode.Processors.FusionLocalizer.AdaptiveEKFLocalizer;
 import org.firstinspires.ftc.teamcode.Processors.Sensors.BallCounter;
+import org.firstinspires.ftc.teamcode.Processors.Sensors.BreakBeamSensor;
 import org.firstinspires.ftc.teamcode.Processors.VisionLocalizer.MT1Localizer;
 import org.firstinspires.ftc.teamcode.RoadRunner.MecanumDrive;
 import org.firstinspires.ftc.teamcode.utility.Geometry.ConvexPolygon;
@@ -304,6 +305,14 @@ public class RobotPosition {
             return;
         }
         ballCounter.reset();
+    }
+
+    /**
+     * @return 球道光电门，供遥测读取原始/滤波电压与遮挡判定；未配置该模拟口时返回 {@code null}。
+     *         采样点固定在 {@link #update()} 链内，外部<b>只读</b>，不要调用其 {@code update()}。
+     */
+    public BreakBeamSensor getBreakBeam() {
+        return ballCounter == null ? null : ballCounter.getBreakBeam();
     }
 
     // ---- IMU 功能（原 IMUSensor.java 合并于此） ----

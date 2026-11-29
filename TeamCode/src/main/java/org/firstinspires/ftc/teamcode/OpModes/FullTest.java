@@ -17,6 +17,7 @@ import org.firstinspires.ftc.teamcode.Controllers.Turret.Turret;
 import org.firstinspires.ftc.teamcode.Parameter.HypParams;
 import org.firstinspires.ftc.teamcode.Parameter.TeamColor;
 import org.firstinspires.ftc.teamcode.Processors.RobotPosition.RobotPosition;
+import org.firstinspires.ftc.teamcode.Processors.Sensors.BreakBeamSensor;
 import org.firstinspires.ftc.teamcode.Processors.VisionLocalizer.MT1Localizer;
 import org.firstinspires.ftc.teamcode.RoadRunner.Drawing;
 import org.firstinspires.ftc.teamcode.utility.ActionRunner;
@@ -77,12 +78,24 @@ public class FullTest extends LinearOpMode {
     /** 开始后视觉校准的采样时长 (毫秒) */
     public static int CALIB_DURATION_MS = 2000;
 
+    // ---- 球道光电门（与 IntakeTest 同口径，Dashboard 实时生效） ----
+    /** 归一化遮挡阈值 [0, 1]，滤波电压低于它即判定为遮挡 */
+    public static double threshold = 0.5;
+    /** EMA 平滑系数 (0, 1] */
+    public static double alpha = 0.8;
+    /** 置 true 时重置一次滤波器状态（仅上升沿生效） */
+    public static boolean resetFilter = false;
+
     // ==================== 部件 ====================
 
     private Chassis chassis;
     private Sweeper sweeper;
     private Turret turret;
     private ActionRunner actionRunner;
+    /** 球道光电门：复用 BallCounter 持有的同一实例，本类只读不采样 */
+    private BreakBeamSensor beam;
+    /** 上一次的 resetFilter 值，用于检测上升沿 */
+    private boolean lastResetFilter = false;
 
     // ==================== 手动瞄准运行时状态 ====================
 
@@ -112,6 +125,11 @@ public class FullTest extends LinearOpMode {
         sweeper = new Sweeper(hardwareMap, telemetry);
         turret = new Turret(hardwareMap, telemetry);
         turret.stop();
+
+        // 光电门复用 RobotPosition/BallCounter 已持有的实例（只读）。
+        // 不在这里 new：同一模拟口被两个对象各采一次会让 EMA 每帧推进两次，
+        // 读数与 BallCounter 实际判定所用状态不一致，失去调试价值。
+        beam = RobotPosition.getInstance().getBreakBeam();
 
         telemetry.setMsTransmissionInterval(20);
         telemetry.addLine("=== FullTest (manual only) ===");
@@ -151,6 +169,9 @@ public class FullTest extends LinearOpMode {
                 RobotPosition.getInstance().setManualGoalDown(false);
             }
 
+            // 光电门参数在采样前下发：RobotPosition.update() 内才推进光电门采样，
+            // 放在它前面才能保证本帧 BallCounter 用的就是 Dashboard 上的新阈值
+            applyBeamParams();
             RobotPosition.getInstance().update();
 
             // ======== P1：底盘 ========
@@ -218,6 +239,16 @@ public class FullTest extends LinearOpMode {
             telemetry.addData("Fire ready small", ready.small);
             telemetry.addData("Ball count", "%d / %d",
                     RobotPosition.getInstance().getBallCount(), Sweeper.BallMax);
+            // 光电门原始/滤波电压与遮挡读数（与 IntakeTest 同口径），用于核对阈值裕度
+            if (beam != null) {
+                telemetry.addData("Beam raw", "%.3f", beam.getRawVoltage());
+                telemetry.addData("Beam filtered", "%.3f", beam.getVoltage());
+                telemetry.addData("Beam threshold", "%.3f", beam.getThreshold());
+                telemetry.addData("Beam blocked", beam.isBlocked() ? 1 : 0);
+                telemetry.addData("Beam alpha", "%.3f", beam.getAlpha());
+            } else {
+                telemetry.addData("Beam", "not configured (ball counting disabled)");
+            }
 
             telemetry.addData("Pose", "%.2f, %.2f, %.1f deg",
                     RobotPosition.getInstance().getX(), RobotPosition.getInstance().getY(),
@@ -419,7 +450,32 @@ public class FullTest extends LinearOpMode {
         return Math.max(lo, Math.min(hi, next));
     }
 
+    /**
+     * 把 Dashboard 上的光电门参数下发给共用传感器（阈值 / alpha 实时生效、resetFilter 上升沿复位）。
+     *
+     * <p><b>此处不调用 {@link BreakBeamSensor#update()}</b>：光电门唯一的采样点是
+     * {@link RobotPosition#update()}（内部推进 BallCounter → BreakBeamSensor）。
+     * 这里再采一次会让 EMA 每帧被推进两次，等效窗口减半，
+     * 遥测读数就与防超持实际使用的判定不一致了。
+     */
+    private void applyBeamParams() {
+        if (beam == null) {
+            return;
+        }
+        if (resetFilter && !lastResetFilter) {
+            beam.reset();
+        }
+        lastResetFilter = resetFilter;
+        // 带范围保护，避免 Dashboard 输错值直接抛异常
+        beam.setThreshold(clamp(threshold, 0.0, 1.0));      // threshold ∈ [0, 1]
+        beam.setAlpha(clamp(alpha, 0.01, 1.0));             // alpha ∈ (0, 1]
+    }
+
     private static int clamp(int v, int lo, int hi) {
+        return Math.max(lo, Math.min(hi, v));
+    }
+
+    private static double clamp(double v, double lo, double hi) {
         return Math.max(lo, Math.min(hi, v));
     }
 

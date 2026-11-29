@@ -137,6 +137,15 @@ public class BallCounter {
     }
 
     /**
+     * @return 本类持有的光电门，仅供遥测/测试读取原始与滤波电压。
+     *         <b>不要在外部调用其 {@code update()}</b>：采样点固定在 {@link #update(int)}，
+     *         多采一次会让 EMA 每帧推进两次，滤波特性与计数判定都会变。
+     */
+    public BreakBeamSensor getBreakBeam() {
+        return breakBeam;
+    }
+
+    /**
      * 计数清零并复位边缘检测基准（阈值 / alpha 配置不受影响）。
      * <b>不读取硬件</b>：以最近一帧 {@link BreakBeamSensor#isBlocked()} 的结果作为
      * 边缘检测基准，下一帧 update() 若物理状态未变就不会产生虚假上升沿。
