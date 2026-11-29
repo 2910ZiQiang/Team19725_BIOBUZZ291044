@@ -150,5 +150,8 @@ public class BallCounter {
         lastBlocked = breakBeam.isBlocked();
         hasBaseline = true;
         count = lastBlocked ? 1 : 0;
+        // 清掉出球锁存：否则上一次吐球/供球残留的锁存会在清零后的下一帧
+        // 把新计数再减一次（count 刚重建就被扣掉，表现为"清不干净"）
+        outputLatchFrames = 0;
     }
 }
