@@ -1046,3 +1046,16 @@ AutoParams.useAllyZones = false;   // 等价于在 Dashboard 取消勾选
 按下 START 后自动构造并执行该 Action，完成后 OpMode 自动结束；
 Dashboard 与 Driver Station 遥测区可观察目标位姿、误差、Action 状态。
 运行前请将机器人放到与所选起始位姿一致的位置和朝向上。
+
+## 抬铲时机（全自动程序统一）
+
+`Sweeper.raiseShovelIfNotUp()`：已抬起则**不改变当前铲位**，否则抬到上限；
+只写舵机，不改吸球电机目标速度。
+
+| 时机 | 触发点 |
+|---|---|
+| 前往发射区域**途中** | 状态机进入 `TO_SHOOT_AREA`；Cycle/Continuous 由组合 Action 在吃球段结束后抬铲 |
+| **到达**发射位置 | 状态机进入 `AIM_SHOOT`（Routine 为 `AIM`） |
+| 两次循环**结束** | 进入 `PARKING` |
+
+> 除上述三个时机外，吃球、吸球、地面扫球均保持原铲位，不受影响。

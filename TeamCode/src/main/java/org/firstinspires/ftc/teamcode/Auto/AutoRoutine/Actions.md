@@ -188,3 +188,16 @@ init 阶段遥测实时显示三项当前值；`AutoStartOptions.reset()` 每局
    若比赛现场 HIVE 状态与假设不符，需改 `fixedGoal` 或增加判定。
 4. **`RoutineMoveAction` 构造即规划**：若在机器人尚未到达前就提前 new，
    会以旧位姿规划出错误轨迹；必须遵守「入队前构造」的约定。
+
+## 8. 抬铲时机
+
+`Sweeper.raiseShovelIfNotUp()`：已抬起则**不改变当前铲位**，否则抬到上限；
+只写舵机，不改吸球电机目标速度。
+
+| 时机 | 状态 |
+|---|---|
+| 前往发射区域**途中** | `TO_SHOOT_2` |
+| **到达**发射位置 | `AIM` |
+| 两次循环**结束** | `PARKING` |
+
+> 吸球（`TAKE_GROUNDBALL` / `SWEEPING`）与吃球（`EATING`）保持原铲位。

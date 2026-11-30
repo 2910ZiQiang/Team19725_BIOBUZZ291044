@@ -109,7 +109,8 @@ public abstract class AutoTestBase extends LinearOpMode {
                 maybeCorrectVision(timer.milliseconds());
             }
             if (!done) {
-                done = route.run(packet);
+                // Road Runner Action.run：true = 仍在运行，false = 已完成。
+                done = !route.run(packet);
                 packet = new TelemetryPacket();
             }
             trackSpeed();

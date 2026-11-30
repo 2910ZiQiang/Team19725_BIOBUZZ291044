@@ -13,8 +13,9 @@ import org.firstinspires.ftc.teamcode.RoadRunner.MecanumDrive;
  * <p><b>避障约束</b>（设计值，单位英寸）：
  * <ul>
  *   <li>HIVE 区域：x ∈ [-24, 24]，y ∈ [-25, -1]；</li>
- *   <li>本目录所有路径中心线 y ≤ -39（离 HIVE 下沿至少 14 in，扣掉机身半宽后仍有 ≥ 5 in 余量）；</li>
- *   <li>全场范围 ±72；所有路径中心线 y ≥ -62、|x| ≤ 58，留出 ≥ 9 in 车身边界余量。</li>
+ *   <li>本目录所有路径中心线 y ≤ -40（离 HIVE 下沿至少 15 in，扣掉机身半宽后仍有 ≥ 6.5 in 余量）；</li>
+ *   <li>四条路径合计收进 x ∈ [-44, 44]、y ∈ [-62, -40] 的包络，宽 88 in、高 22 in，
+ *       小于 4 × 5 块标准地垫对应的 96 × 120 in 区域。</li>
  * </ul>
  *
  * <p>所有轨迹由 {@link MecanumDrive#actionBuilder(Pose2d)} 生成（首尾速度为 0、按
@@ -38,9 +39,9 @@ public final class AutoTestPaths {
         return drive.actionBuilder(start)
                 .splineTo(v(-16, -42, blue), 0)
                 .splineTo(v(12, -62, blue), 0)
-                .splineTo(v(38, -42, blue), 0)
-                .splineTo(v(56, -58, blue), 0)
-                .splineToLinearHeading(p(56, -40, Math.PI / 2, blue), mirroredAngle(Math.PI / 2, blue))
+                .splineTo(v(34, -42, blue), 0)
+                .splineTo(v(44, -58, blue), 0)
+                .splineToLinearHeading(p(44, -40, Math.PI / 2, blue), mirroredAngle(Math.PI / 2, blue))
                 .build();
     }
 
@@ -50,10 +51,10 @@ public final class AutoTestPaths {
      */
     public static Action highSpeedRun(MecanumDrive drive, Pose2d start, boolean blue) {
         return drive.actionBuilder(start)
-                .splineToLinearHeading(p(-56, -58, 0, blue), 0)
-                .strafeToLinearHeading(v(56, -58, blue), 0)
-                .strafeToLinearHeading(v(56, -58, blue), mirroredAngle(Math.PI, blue))
-                .strafeToLinearHeading(v(-56, -58, blue), mirroredAngle(Math.PI, blue))
+                .splineToLinearHeading(p(-40, -58, 0, blue), 0)
+                .strafeToLinearHeading(v(40, -58, blue), 0)
+                .strafeToLinearHeading(v(40, -58, blue), mirroredAngle(Math.PI, blue))
+                .strafeToLinearHeading(v(-40, -58, blue), mirroredAngle(Math.PI, blue))
                 .build();
     }
 
@@ -63,13 +64,13 @@ public final class AutoTestPaths {
      */
     public static Action hiveLoop(MecanumDrive drive, Pose2d start, boolean blue) {
         return drive.actionBuilder(start)
-                .splineTo(v(-48, -44, blue), Math.PI / 2)
-                .splineTo(v(48, -44, blue), 0)
-                .splineTo(v(52, -49, blue), -Math.PI / 2)
-                .splineTo(v(48, -58, blue), Math.PI)
-                .splineTo(v(-48, -58, blue), Math.PI)
-                .splineTo(v(-52, -49, blue), Math.PI / 2)
-                .splineTo(v(-48, -44, blue), 0)
+                .splineTo(v(-40, -44, blue), Math.PI / 2)
+                .splineTo(v(40, -44, blue), 0)
+                .splineTo(v(44, -49, blue), -Math.PI / 2)
+                .splineTo(v(40, -58, blue), Math.PI)
+                .splineTo(v(-40, -58, blue), Math.PI)
+                .splineTo(v(-44, -49, blue), Math.PI / 2)
+                .splineTo(v(-40, -44, blue), 0)
                 .build();
     }
 
