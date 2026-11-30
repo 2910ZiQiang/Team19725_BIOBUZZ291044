@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.Processors.Sensors;
 
+import com.acmerobotics.dashboard.config.Config;
 import com.qualcomm.robotcore.hardware.AnalogInput;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 
@@ -25,15 +26,16 @@ import org.firstinspires.ftc.teamcode.utility.filter.EMA;
  *       if (beam.isBlocked()) { ... }     // 实时布尔开关量
  *   }
  */
+@Config
 public class BreakBeamSensor {
 
     /** 模拟输入满量程电压（V），所有电压/阈值的归一化基准 */
     public static final double VOLTAGE_REFERENCE = 3.3;
 
     /** 默认 EMA 平滑系数（越小越平滑、响应越慢） */
-    private static final double DEFAULT_ALPHA = 0.8;
+    public static double DEFAULT_ALPHA = 0.8;
     /** 默认归一化遮挡阈值（滤波电压低于它即判定为遮挡） */
-    private static final double DEFAULT_THRESHOLD = 0.5;
+    public static double DEFAULT_THRESHOLD = 0.5;
 
     private final AnalogInput analogInput;
     private final EMA ema;

@@ -99,7 +99,7 @@ public abstract class TeleOpMainBase extends LinearOpMode {
     private double lastPitchTime = 0;
 
     /** true = 自动瞄准（炮台按定位解算），false = 手动瞄准（副控直接给定目标） */
-    private boolean autoAim = true;
+    private boolean autoAim = false;
     /** 预载开关，仅自动瞄准生效；Y 切换 */
     private boolean preloadEnabled = true;
     /**
@@ -196,6 +196,11 @@ public abstract class TeleOpMainBase extends LinearOpMode {
                 // 红方 RT → AudienceUp；蓝方 RT → AudienceDown
                 RobotPosition.getInstance().setManualGoalDown(teamColor == TeamColor.BLUE);
             }
+
+            // ======== 球道计数方向：由 Sweeper 依据实际下发的电机指令自动设置 ========
+            // 不再按主控按键推断（发射期间送球联动会把电机改成 setGiveBall，
+            // 按键状态与实际指令会不一致）。RobotPosition.update() 早于本帧的
+            // sweeper.update()，因此本帧采样使用上一帧的指令方向，滞后 1 帧（20 ms）。
 
             RobotPosition.getInstance().update();
 

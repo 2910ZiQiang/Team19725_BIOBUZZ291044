@@ -160,8 +160,10 @@ public class UKFLocalizer implements Localizer {
         mt1.update();
         // 与 AdaptiveUKFLocalizer 保持一致: isHiveEstimated() 为 false 表示该帧 HIVE 解算失败或被拒
         // (无标签 / 无解 / 取根超 CellUpAngle / 姿态交叉校验不通过 / 枢轴高度未标定),
-        // 此时 mt1.getPose() 是未经修正的受污染位姿, 不可作为观测量
-        if (mt1.isValid() && mt1.isHiveEstimated()) {
+        // 此时 mt1.getPose() 是未经修正的受污染位姿, 不可作为观测量。
+        // 另外 isEkfUpdateRejected() 为 true (扫到对侧 TAG, 两平面混合) 时同样跳过融合,
+        // 但 hive 倾角/状态观测仍照常向上透传。
+        if (mt1.isValid() && mt1.isHiveEstimated() && !mt1.isEkfUpdateRejected()) {
             Pose2d visionPose = mt1.getPose();              // (英寸, 英寸, 弧度)
             ukf.update(
                     visionPose.position.x,                  // 英寸
