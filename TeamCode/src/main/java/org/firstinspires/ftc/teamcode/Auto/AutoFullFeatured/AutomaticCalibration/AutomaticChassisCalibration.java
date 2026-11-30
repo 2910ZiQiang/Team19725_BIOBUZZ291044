@@ -193,6 +193,7 @@ public class AutomaticChassisCalibration extends LinearOpMode {
     public final void runOpMode() throws InterruptedException {
         dashboard = FtcDashboard.getInstance();
         telemetry = new MultipleTelemetry(telemetry, dashboard.getTelemetry());
+        MecanumDrive.useAutoProfile();
 
         // ================= Init =================
         String initError = null;

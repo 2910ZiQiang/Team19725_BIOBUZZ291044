@@ -27,6 +27,7 @@
 4. **单位**：坐标英寸，角度弧度，时间毫秒。
 5. **时间最优**：移动类 Action 均以 `MecanumDrive.PARAMS.maxWheelVel` 规划，
    梯形速度曲线（起步→巡航→最快停止），途经点作为链式途经点、段间不停车。
+   自动初始化统一调用 `MecanumDrive.useAutoProfile()`，三项平移轨迹约束为 `60 / -60 / 60`。
 6. **铲子提前放下**：传入 `Sweeper` 的移动 Action，按「剩余直线距离 ÷ 线速度」估算 ETA，
    当 ETA ≤ `HiveRouteAction.shovelLeadMs`（默认 1000 ms）时下发 `setShovelDown()`。
 

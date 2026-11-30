@@ -96,7 +96,6 @@ public final class MecanumDrive {
         // 若实测刹车强于起步，可把该值调到比 -maxProfileAccel 更大（更负）。
         public double minProfileAccel = -60;
         public double maxProfileAccel = 60;
-        //TODO:此处3个值决定速度。自动阶段保持60即可，过快易超。手动阶段全部设为80，加快速度。。
 
         // 转向规划参数（弧度单位）
         // 同样参与时间最优曲线：转向段以 maxAngAccel 加速到 maxAngVel。
@@ -117,6 +116,28 @@ public final class MecanumDrive {
      * 全局参数实例，可通过 FTC Dashboard 实时调整
      */
     public static Params PARAMS = new Params();
+
+    /** 自动阶段轨迹的速度 / 加速度绝对值上限，较低以减小打滑 */
+    public static final double AUTO_PROFILE_LIMIT = 60;
+    /** 手动阶段轨迹的速度 / 加速度绝对值上限 */
+    public static final double TELEOP_PROFILE_LIMIT = 80;
+
+    /** 在创建 MecanumDrive 前调用：恢复自动阶段的 60 限制，避免沿用上一局的手动设置。 */
+    public static void useAutoProfile() {
+        setProfileLimit(AUTO_PROFILE_LIMIT);
+    }
+
+    /** 在创建 MecanumDrive 前调用：应用手动阶段的 80 限制。 */
+    public static void useTeleOpProfile() {
+        setProfileLimit(TELEOP_PROFILE_LIMIT);
+    }
+
+    private static void setProfileLimit(double limit) {
+        PARAMS.maxWheelVel = limit;
+        PARAMS.minProfileAccel = -limit;
+        PARAMS.maxProfileAccel = limit;
+    }
+
     /**
      * Mecanum 轮运动学模型
      */

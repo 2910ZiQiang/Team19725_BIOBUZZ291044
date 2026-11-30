@@ -71,6 +71,7 @@ public abstract class AutoTestBase extends LinearOpMode {
         final Pose2d start = blue ? HypParams.startPoseBlue : HypParams.startPoseRed;
         final boolean wantVision = visionMode();
 
+        MecanumDrive.useAutoProfile();
         initDrive(start, blue, wantVision);
 
         while (!isStarted() && !isStopRequested()) {

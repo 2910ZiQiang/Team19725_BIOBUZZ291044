@@ -62,7 +62,9 @@ Auto/
 | `AutoRedTakeGroundball` / `AutoBlueTakeGroundball` | 10 | 在上面基础上追加：拿地面球 → 前往吸球起点 → 边吸边走到终点 |
 
 **AutoTest（8 个，非比赛）**：`Test: Slalom / HighSpeed / HiveLoop / FigureEight`
-与 `TestVision:` 同名四条 —— 纯 Pinpoint 与「融合 + AprilTag 即时校准」两组，
+与 `TestVision:` 同名四条 —— 纯 Pinpoint 与「融合 + AprilTag 即时校准」两组。
+四条路径合计包络为 88 × 22 in，收进 4 × 5 块标准地垫（96 × 120 in）以内；
+公共基类按 `Action.run()` 的正确语义持续执行（`true`=运行中，`false`=完成）。
 详见 [AutoTest/测试说明.md](AutoTest/测试说明.md)。
 
 **标定**：`Cal: Chassis SVA/PID`（`AutoFullFeatured/AutomaticCalibration`），
@@ -97,6 +99,7 @@ Auto/
 | **默认去第二发射区域** | 不再按就近选点；行驶段仍可能因实时球门在路径三等分点改道（全功能版） |
 | **两轮循环** | 取球点 1 → 发射 → 取球点 2 → 发射 → 停靠；`round/cycleCount/cyclesDone` 计数 |
 | **定位** | `RobotPosition`：Pinpoint + Limelight + 自适应 EKF 单例，`update()` 是唯一推进点 |
+| **轨迹阶段限制** | 自动初始化调用 `MecanumDrive.useAutoProfile()`，三项为 `60 / -60 / 60`；比赛 TeleOp 初始化调用 `useTeleOpProfile()`，三项为 `80 / -80 / 80`。只影响 Road Runner 轨迹，不改变手动摇杆功率 |
 | **时间保护** | 剩余时间 ≤ `PARK_TIME_THRESHOLD_MS` 立即转入自适应停靠 |
 | **盟友禁区** | `AutoParams.useAllyZones` 开启时，进入冲突区域立即脱困 |
 
@@ -125,7 +128,7 @@ Auto/
 | OpMode 名称唯一性 | 无重名；分组：`Auto` / `AutoRoutine` / `AutoTest` / `Calibration` |
 | `AREA_CYCLE_MODE` 覆盖 | 28 个自动 OpMode 全部具备（全功能 12 + 保守 12 + Routine 4） |
 | `SECOND_CYCLE_FIRST_AREA` 覆盖 | 同上 28 个全部具备 |
-| 文档与代码一致性 | 三份 `Actions.md`、`测试说明.md`、`标定操作指南.md` 已同步到当前实现（默认 SECOND、铲尖基准、抬铲时机、三级开关） |
+| 文档与代码一致性 | 三份 `Actions.md`、`测试说明.md`、`标定操作指南.md`、底盘与时间最优指南、工程笔记已同步（默认 SECOND、铲尖基准、抬铲时机、三级开关、轨迹 60/80、4×5 地垫测试范围、Action 返回值语义） |
 
 ---
 

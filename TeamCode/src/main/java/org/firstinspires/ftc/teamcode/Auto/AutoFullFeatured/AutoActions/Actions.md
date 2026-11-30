@@ -26,6 +26,8 @@
    起步冲到最大速度、中段巡航、末端最快停止（梯形速度曲线）。
    实现方式：**一段移动只用一个 `actionBuilder` 链**，中间点作为链式途经点
    （段间速度连续、不中途停车）；约束来源为 `MecanumDrive.Params` 五参数。
+   自动初始化通过 `MecanumDrive.useAutoProfile()` 将 `maxWheelVel / minProfileAccel /
+   maxProfileAccel` 恢复为 `60 / -60 / 60`，防止沿用 TeleOp 的 80 设置。
    原理、标定与验证方法见
    [`RoadRunner/时间最优运动.md`](../../../RoadRunner/时间最优运动.md)。
 7. **多段组合**（`SequentialAction` / `ParallelAction`）：可把一个完整周期合成单个 Action 入队，
