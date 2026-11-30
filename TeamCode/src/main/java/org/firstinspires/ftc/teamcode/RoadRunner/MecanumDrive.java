@@ -91,11 +91,12 @@ public final class MecanumDrive {
         // 这三者共同决定自动轨迹的时间最优梯形速度曲线：以 maxProfileAccel 加速到
         // maxWheelVel、中间保持 maxWheelVel 巡航、再以 |minProfileAccel| 减速到停止。
         // 默认值仅为起始基准（模板值），必须用标定 OpMode 迭代到打滑/跟踪发散前的最快值。
-        public double maxWheelVel = 50;
+        public double maxWheelVel = 60;
         // 减速上限与加速对称（-maxProfileAccel），保证「以最短时间、最快速度停止」；
         // 若实测刹车强于起步，可把该值调到比 -maxProfileAccel 更大（更负）。
-        public double minProfileAccel = -50;
-        public double maxProfileAccel = 50;
+        public double minProfileAccel = -60;
+        public double maxProfileAccel = 60;
+        //TODO:此处3个值决定速度。自动阶段保持60即可，过快易超。手动阶段全部设为80，加快速度。。
 
         // 转向规划参数（弧度单位）
         // 同样参与时间最优曲线：转向段以 maxAngAccel 加速到 maxAngVel。
@@ -103,13 +104,13 @@ public final class MecanumDrive {
         public double maxAngAccel = Math.PI;
 
         // 路径控制器增益
-        public double axialGain = 2;
-        public double lateralGain = 3;
-        public double headingGain = 2;
+        public double axialGain = 20;
+        public double lateralGain = 10;
+        public double headingGain = 15;
 
-        public double axialVelGain = 0.5;
-        public double lateralVelGain = 1;
-        public double headingVelGain = 1;
+        public double axialVelGain = 1.9;
+        public double lateralVelGain = 1.5;
+        public double headingVelGain = 0.5;
     }
 
     /**
