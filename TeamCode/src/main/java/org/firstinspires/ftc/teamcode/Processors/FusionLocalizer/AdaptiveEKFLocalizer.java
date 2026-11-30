@@ -97,14 +97,14 @@ public class AdaptiveEKFLocalizer implements Localizer {
 
     // ---- D2: 角加速度阈值 (冲击检测) ----
     public static double ANGULAR_ACCEL_THRESHOLD = 5.0;  // rad/s² (pitch/roll 角加速度阈值)
-    public static double JERK_THRESHOLD = 4.0;           // rad/s² (yaw 角速度 jerk 阈值)
+    public static double JERK_THRESHOLD = 2.0;           // rad/s² (yaw 角速度 jerk 阈值)
 
     // ---- D3: 角速度阈值 (坡度变化检测) ----
     public static double ANGULAR_VEL_THRESHOLD = 1.0;    // rad/s (pitch/roll 角速度阈值，坡度变化)
     public static double VEL_BOOST_MAX = 10.0;            // 角速度最大 Q 倍增因子 (坡度变化，较高)
     public static double ACCEL_BOOST_MAX = 4.0;         // 角加速度最大 Q 倍增因子 (冲击，较低)
 
-    public static double Q_BOOST_MAX = 10.0;
+    public static double Q_BOOST_MAX = 30.0;
     public static double Q_DECAY = 0.85;
 
     // ---- R 自适应: MT1 stdDev ----
