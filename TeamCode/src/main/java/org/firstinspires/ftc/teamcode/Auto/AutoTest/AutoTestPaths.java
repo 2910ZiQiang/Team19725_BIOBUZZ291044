@@ -57,7 +57,8 @@ public final class AutoTestPaths {
         return drive.actionBuilder(start)
                 .splineToLinearHeading(p(-66, -66, 0, blue), 0)
                 .strafeToLinearHeading(v(18, -66, blue), 0)
-                .strafeToLinearHeading(v(18, -66, blue), mirroredAngle(Math.PI, blue))
+                // 原地掉头：x 微移 0.1 in 保证段有实际位移（纯航向变化段在极端情况下可能有问题）
+                .strafeToLinearHeading(v(18.1, -66, blue), mirroredAngle(Math.PI, blue))
                 .strafeToLinearHeading(v(-66, -66, blue), mirroredAngle(Math.PI, blue))
                 .build();
     }
