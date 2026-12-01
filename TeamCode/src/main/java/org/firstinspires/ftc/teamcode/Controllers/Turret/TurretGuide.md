@@ -39,10 +39,10 @@
 - 场地坐标系：原点在场地某固定点，`x`、`y` 为英寸，`heading`（记作 θ）为**车头朝向**，逆时针为正。
 - 车体相对坐标系：`x` 指向**车头**，`y` 指向**车体左侧**。
 - 平转角 `yaw`：`yaw = 0` 表示两个发射器朝向车头方向，**逆时针为正**。
-- 平转机械行程：`yaw ∈ [-yawRange, +yawRange]`，默认 `yawRange = π`，即**硬限位、只能转一圈**。任一物理指向在该区间内的表示是唯一的（折叠到 `(-π, π]`），所以代码中**不叠加 2π 分支**。
+- 平转机械行程：`yaw ∈ [-yawRange, +yawRange]`，默认 `yawRange = π/2`（即 **±90°**）。任一朝向在该区间内的表示是唯一的，所以代码中**不叠加 2π 分支**。
 - 角度归一化：`Vector2D.normalizeAngle(a)` 把角度折算到 `(-π, π]`。
 
-因为硬限位，`[-π, π]` 本身就是完整可达行程，超出部分会被饱和钳制（而不是折到另一侧）。
+因为硬限位在 ±90°，超出部分会被饱和钳制（而不是折到另一侧）；`+90°` 与 `−90°` 是相反朝向而非同一朝向，因此跨缝（`±π`）抑制逻辑在默认行程下不会触发。
 
 ---
 
@@ -310,15 +310,15 @@ manualAngle \mathrel{+}= \omega \cdot \Delta t
 | 模式 | 被维持的量 `manualAngle` | 映射到车体相对 yaw | 越过限位的行为 |
 | --- | --- | --- | --- |
 | `RELATIVE` | 车体相对 yaw 本身 | 直接使用 | **饱和钳制**到 ±`yawRange` |
-| `ABSOLUTE` | 场地绝对朝向 | `out = clampToRange(manualAngle − θ)` | 输出钳制 + **回写状态** |
-| `GOAL` | 相对球门方位的偏差 | `out = clampToRange(bearing + manualAngle)` | 输出钳制 + **回写状态** |
+| `ABSOLUTE` | 场地绝对朝向 | `out = clampToRange(manualAngle − θ)` | 输出钳制 + **只回写 2π 折算** |
+| `GOAL` | 相对球门方位的偏差 | `out = clampToRange(bearing + manualAngle)` | 输出钳制 + **只回写 2π 折算** |
 
 `bearing = goalBodyYaw(pose, goal)`，即两个发射器指向球门的**劣角平分线**（与自动瞄准同一公式，但 [独立实现](file:///F:/github/BIOBUZZ/TeamCode/src/main/java/org/firstinspires/ftc/teamcode/Controllers/Turret/Turret.java#L548-L560)，不调用 `solve`，以免改写 `selectedModel` 档位滞回状态）。两者共用退化判据 `bisectorYaw`：两发射器方位夹角超过 `maxShooterYawSpread`（默认 90°）时和向量退化，此时**保持上一帧有效方位**；从未有效（进入 GOAL 首帧即退化）则把当前平转目标**锁存**为基准，此后不再回读 `getTargetYaw()`。不能每帧回读：它正是本函数返回值经 `clampManualAngle` 钳制后的结果，会形成 `bearing ← 上一帧输出` 正反馈——GOAL 模式每帧把 `manualAngle` 回写为 `out − bearing` 使偏移量被锁定不再吸收，摇杆回中后目标仍按该偏移量逐帧自增并撞向 ±`yawRange`。锁存后 `bearing` 为常量，退化为 `T = C + m`，只有摇杆能改变目标。这样不会把球门方位错当成车头方向（`atan2(0,0)=0`）。
 
 实现见 [clampManualAngle](file:///F:/github/BIOBUZZ/TeamCode/src/main/java/org/firstinspires/ftc/teamcode/Controllers/Turret/Turret.java#L472-L491)：
 
 - **REL 必须饱和，不能折叠**。`manualAngle` 就是相对 yaw，撞限位后再推一步若"折到另一端"，炮台会反向整圈扫回，推杆方向也反转。所以用 `clampAngle`（纯饱和）。
-- **ABS/GOAL 先折算到 `(-π, π]` 再钳制，并把状态回写**为输出对应的等价表示（`manualAngle = out + θ` 或 `manualAngle = out − bearing`）。回写值与原值只差 2π 整数倍，锁定语义不变；不回写则顶在限位继续推杆会把状态越积越远，反向推杆先要"消化"这段累积量，表现为一段**无响应的死区**。
+- **ABS/GOAL 只回写 2π 折算，不回写钳制值**：`manualAngle = normalize(raw) − offset`，其中 `raw = manualAngle + offset` 是**未钳制**的期望相对 yaw。`normalize` 只消去 2π 歧义，锁定语义不变，状态每帧有界；若改成回写钳制后的输出（`out − offset`），一旦 `|raw| > yawRange`，锁定的场地朝向就被永久改写成限位方向——车体转回可达区间后炮台仍指向错误方向，表现为「ABS 锁不住绝对方向」（`yawRange = π` 时在 ±180° 处触发，限位更小时会频繁触发）。
 - **ABS/GOAL 缺定位**（`pose == null` 或 `goal == null`）：只做折算 + 钳制输出，**不写回状态**（此时 `manualAngle` 的语义不是相对 yaw，可能停在别的 2π 分支）。
 
 ### 6.3 模式切换的连续性
@@ -468,7 +468,7 @@ OpMode：`TurretTickTest`（[文件](file:///F:/github/BIOBUZZ/TeamCode/src/main
 
 标定量：
 
-1. **`tickPerRad`**：A 清零 → 手动转一个**已知角度** Δ（建议 ≥ 90°，用角度尺或场地贴线）→ 读累计 tick `T` → `tickPerRad = T / toRadians(Δ)`。注意**符号**：正功率使炮台逆时针转时为正，若为负说明方向反了，应改 `motorReversed` 而不是保留负 `tickPerRad`。
+1. **`tickPerRad`**：A 清零 → 手动转一个**已知角度** Δ（建议 ≥ 90°，用角度尺或场地贴线）→ 读累计 tick `T` → `tickPerRad = T / toRadians(Δ)`。**把符号一并写对**：`yaw` 逆时针为正，若逆时针转时 `T` 为负，则 `tickPerRad` 就应取**负值**（如实测顺时针 1/4 圈 = +870 tick → `tickPerRad = 870/(−π/2) ≈ −553.9`）。`tickPerRad` 只描述"tick↔yaw"的映射，方向开关 `motorReversed` 只在保证"正功率→tick 增加"（闭环稳定）时使用，二者不要混用。
 2. **`yawZeroTicks`**：把炮台摆到机械上 `yaw = 0`（两发射器平行朝车头）→ A 清零或直接读 tick。
 3. **`pitchMin` / `pitchMax`**：扫俯仰舵机全行程，记录舵机不打滑、不顶死两端的位置。
 4. **`triggerOnPos` / `triggerOffPos`**：扫扳机舵机，记录"完全释放（能过球）"与"完全挡住"两端。
@@ -686,7 +686,7 @@ OpMode：[TeleOpMainBase](file:///F:/github/BIOBUZZ/TeamCode/src/main/java/org/f
 | 近/远距离总是差一点 | `RelPosBig/Small` 未标定；档位边界/斜率未回归 | 做第 4、5 步 |
 | 电池电压低时飞轮不到位 | 电压归一化限幅 `vScaleMin` 太严或 `kff` 偏小 | 查 `telemetryDetailed` 的 duty 分解，必要时放宽 `vScaleMin` |
 | 自动/手动切换瞬间炮台猛转 | 手动状态未重新初始化（代码已处理：`manualInitialized = false`） | 若仍出现，检查是否绕过 `Turret` 直接调 `YawController` |
-| 手动顶住限位后反向推杆无响应 | ABS/GOAL 未回写状态（代码已处理）；REL 用错折叠而非饱和 | 确认走的是 `clampManualAngle` |
+| ABS 模式转动车体后炮台不保持场地朝向 / 转回车体后指向偏了 | `clampManualAngle` 曾把被维持量回写为**钳制后**的输出，越限一次就永久改写锁定方向（已改为只回写 2π 折算） | 若仍复现：先看 `Manual angle (deg)` 在车体转动时是否**恒定**——不恒定则是 `tickPerRad` 符号/量值或 `pose.heading` 有问题 |
 | 自动瞄准下炮台持续抖动 / 来回蹭 / 发烫 | `kS/kV` 前馈由 **setpoint 差分**推导，逐帧位姿噪声被 `1/dt` 放大（§7.2 第 3 点） | 先把 `kS = kV = kA = 0`，只用 P 验证；确认后再逐项加回 |
 | 车一动、或一原地旋转，按住 A 就不打 | `speedDeadband` 与 `isSettled()` 耦合：射程逐帧变化 → 目标转速不断刷新 → 稳态计数永远清零（§4.3） | 属当前实现的行为边界，只能**停车发射**；不要靠加大 `speedDeadband` 硬顶（会牺牲出球一致性） |
 | 目标贴近底盘正后方时永远 `ready = false` | 折返抑制窗口 0.1 rad > 到位容差 0.02 rad，物理偏差在 0.02~0.1 rad 时既不转向也不判到位（§7.3） | 属预期行为；转动底盘让目标离开正后方窗口 |
@@ -704,7 +704,7 @@ OpMode：[TeleOpMainBase](file:///F:/github/BIOBUZZ/TeamCode/src/main/java/org/f
 | 1 | 球门选择曾有两套相反规则：`RobotPosition` 的 `MIDDLE` 取上次抬升侧的**相反侧**，`AutoAimAction` 的 `MIDDLE` **保持上次锁定侧** | `RobotPosition.java`、`AutoAimAction.java:153-168` | **已修**：`RobotPosition` 统一为"抬升侧=同侧，`MIDDLE`/无读数保持上次选择（含 GP2.LT/RT 手动输入），本帧非 MIDDLE 观测优先"。`AutoAimAction` 仍是独立实现（自动阶段尚未接入 `Turret`，故当前不冲突）；待办：`AutoAimAction` 改为直接读 `RobotPosition.getGoalPose()` |
 | 2 | `AutoAimAction` 的超时与成功都 `return false`，只有遥测 `AutoAim=Timeout` 能区分 | `AutoAimAction.java:135-137,171-180` | 用 `SequentialAction` / `ActionRunner` 无法做"对齐成功才允许发射"的门控 |
 | 3 | 平转 SVA 前馈取 setpoint 差分 | `PIDSVAController.java:116-134` | 静止时静摩擦前馈消失（方向性静差）、逐帧噪声被 `1/dt` 放大（自动模式抖动）。见 §7.2。**部分已修**：`YawController.targetDeadbandTicks` 使"目标不变"时 `ṙ ≡ 0`，逐帧抖动消失；**静差与"目标持续移动时的单帧前馈脉冲"仍在** |
-| 4 | `autoYawFeasible` 分支在默认 `yawRange = π` 下不可达（平分角恒在 (-π, π]） | `Turret.java:272` | 保留无害，但"平转超限"路径实际从未被验证，只有调小 `yawRange` 才会生效 |
+| 4 | `autoYawFeasible` 分支需 `|平分角| > yawRange` 才触发；默认 `yawRange = π/2` 后可正常触发（目标超 ±90° 即判不可行） | `Turret.java:272` | 默认行程 ±90° 下该安全通路已生效；"平转超限"用默认值即可验证 |
 | 5 | 自动模式每帧对扳机写两次（先 `update(..., false)`，后 `setTrigger(true)`） | `Shooter.updateMechanisms` + `Turret.update` 末尾统一写一次 | **已修**：机构更新与扳机分离，每帧只写一次；末次生效语义不变 |
 | 6 | `Turret.measuredYaw()` 直接读电机编码器，绕过"硬件只在 update 内采样"的约定 | `YawController.getMeasuredYaw()` | **已修**：读数下沉到 `YawController`，并保留独立于 `getCurrentYaw()`（后者读缓存，首帧为 0，不能用于手动首帧初始化） |
 | 7 | `Vector2D.normalizeAngle` 用 while 循环逐次 ±2π，末尾还有一次 `fromPolar(...).getRadian()` 冗余往返 | `Vector2D.java:178-190` | 当前所有调用点输入有界，暂不触发；若把未限幅的积分量传进来，极小概率长时间空转 |
