@@ -176,7 +176,7 @@ init 阶段遥测实时显示三项当前值；`AutoStartOptions.reset()` 每局
 | 发射区域选择 | 固定 SECOND（可开关切 FIRST） | 就近 + 抬升侧改道 | 单段直达 + 抬升侧检查 |
 | 行驶中三等分点改道 | ❌ 无 | ✅ 有（`ShootAreaApproachAction`） | ❌ 无 |
 | 盟友禁区守卫 | ❌ 无 | ✅ 有 | ✅ 有 |
-| 时间不够时停靠 | ✅ `PARK_TIME_THRESHOLD_MS` | ✅ `AdaptiveParkAction`（自适应） | ✅ 自适应 |
+| 时间不够时停靠 | ✅ `PARK_TIME_THRESHOLD_MS` | ✅ `ParkInZoneAction`（自适应） | ✅ 自适应 |
 | 地面吸球 | ✅（`*TakeGroundball`） | ❌ | ❌ |
 
 ## 7. 已知限制

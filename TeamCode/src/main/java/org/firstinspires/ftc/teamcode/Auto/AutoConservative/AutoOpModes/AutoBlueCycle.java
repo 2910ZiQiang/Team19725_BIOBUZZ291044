@@ -13,7 +13,7 @@ import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
-import org.firstinspires.ftc.teamcode.Auto.AutoConservative.AutoActions.AdaptiveParkAction;
+import org.firstinspires.ftc.teamcode.Auto.AutoConservative.AutoActions.ParkInZoneAction;
 import org.firstinspires.ftc.teamcode.Auto.AutoConservative.AutoActions.AutoCycleAction;
 import org.firstinspires.ftc.teamcode.Auto.AutoConservative.AutoActions.GoToShootAreaAction;
 import org.firstinspires.ftc.teamcode.Auto.AutoConservative.AutoActions.GoToStopPose;
@@ -129,8 +129,7 @@ public class AutoBlueCycle extends LinearOpMode {
 
             if (!parkScheduled && remainingMs <= HypParams.PARK_TIME_THRESHOLD_MS) {
                 actionRunner.clear();
-                actionRunner.add(new AdaptiveParkAction(
-                        drive, matchTime,
+                actionRunner.add(new ParkInZoneAction(drive, teamColor, matchTime,
                         HypParams.AUTONOMOUS_DURATION_MS,
                         HypParams.PARK_TIME_THRESHOLD_MS));
                 parkScheduled = true;

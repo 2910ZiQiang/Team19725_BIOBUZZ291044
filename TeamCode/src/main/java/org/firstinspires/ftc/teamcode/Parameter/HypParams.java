@@ -215,15 +215,50 @@ public class HypParams {
 
     /**
      * FTC 场地半边长（英寸）：12 ft × 12 ft 场地以原点为中心，边界为 x/y = ±72。
-     * 用于自适应停靠 Action 判定「整机外接矩形是否接触场地边框」。
+     * 用于 {@code AutoParams#nearestSafePose} 脱困时不得开出场地边框。
      */
     public static double fieldHalfSizeIn = 72.0;
 
+    // ==================== 停靠区域（矩形，FTC 自动阶段结束停靠计分用） ====================
+    // 红方停靠区域位于场地底部（y ∈ [-72, -60]），两个矩形沿 x 方向并排：
+    //   Zone 1: x ∈ [-36, -24.5],  y ∈ [-72, -60]  → 宽 11.5 × 深 12
+    //   Zone 2: x ∈ [-47.5, -36],  y ∈ [-72, -60]  → 宽 11.5 × 深 12
+    // 蓝方为其原点中心对称（x、y 均取反）。
+
+    /** 红方停靠区域 1：四个顶点（顺序任意）。 */
+    public static ConvexPolygon ParkZone1Red = new ConvexPolygon(
+            new Vector2D(-24.5, -72),
+            new Vector2D(-36, -72),
+            new Vector2D(-24.5, -60),
+            new Vector2D(-36, -60)
+    );
+    /** 红方停靠区域 2。 */
+    public static ConvexPolygon ParkZone2Red = new ConvexPolygon(
+            new Vector2D(-36, -72),
+            new Vector2D(-47.5, -72),
+            new Vector2D(-36, -60),
+            new Vector2D(-47.5, -60)
+    );
+    /** 蓝方停靠区域 1（红方 Zone 1 中心对称）。 */
+    public static ConvexPolygon ParkZone1Blue = new ConvexPolygon(
+            new Vector2D(24.5, 72),
+            new Vector2D(36, 72),
+            new Vector2D(24.5, 60),
+            new Vector2D(36, 60)
+    );
+    /** 蓝方停靠区域 2（红方 Zone 2 中心对称）。 */
+    public static ConvexPolygon ParkZone2Blue = new ConvexPolygon(
+            new Vector2D(36, 72),
+            new Vector2D(47.5, 72),
+            new Vector2D(36, 60),
+            new Vector2D(47.5, 60)
+    );
+
     /**
-     * 自适应停靠时整机外接矩形与场地边框保留的安全间隙（英寸）。
-     * 检测到接触后，机器人会被推回到「外接矩形距边框 ≥ 该值」的位置。
+     * 停靠时机器人有 <b>1/3 底盘</b> 进入停靠区域的重叠比例。
+     * 1/3 底盘长度（= 2/3 半长）需位于区域内，用于由区域反推目标停靠中心位姿。
      */
-    public static double parkBorderMarginIn = 3.0;
+    public static final double PARK_ENTER_RATIO = 1.0 / 3.0;
 
     /**
      * 自动阶段总时长（单位：毫秒）

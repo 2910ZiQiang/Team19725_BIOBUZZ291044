@@ -8,7 +8,7 @@ import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
-import org.firstinspires.ftc.teamcode.Auto.AutoConservative.AutoActions.AdaptiveParkAction;
+import org.firstinspires.ftc.teamcode.Auto.AutoConservative.AutoActions.ParkInZoneAction;
 import org.firstinspires.ftc.teamcode.Auto.AutoConservative.AutoActions.AutoTurretAimShootWithChassisAction;
 import org.firstinspires.ftc.teamcode.Auto.AutoConservative.AutoActions.EatAction;
 import org.firstinspires.ftc.teamcode.Auto.AutoConservative.AutoActions.GoToNearestShootAreaAvoidHiveAction;
@@ -288,8 +288,7 @@ public class AutoRedChassisAim extends LinearOpMode {
     /** 清空动作队列并投递自适应停靠（只执行一次）。 */
     private void startParking(ElapsedTime matchTime) {
         actionRunner.clear();
-        actionRunner.add(new AdaptiveParkAction(
-                drive, matchTime,
+        actionRunner.add(new ParkInZoneAction(drive, teamColor, matchTime,
                 HypParams.AUTONOMOUS_DURATION_MS,
                 HypParams.PARK_TIME_THRESHOLD_MS));
         parkScheduled = true;
