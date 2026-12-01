@@ -1,0 +1,120 @@
+# BIOBUZZ Dashboard — Flywheel 预设
+
+`Flywheel` 预设（下拉框里的 **Flywheel**）是给飞轮整定 / 发射掉速分析用的实时看板：
+上面看遥测与 OpMode，中间四张目标 / 当前转速图，下面是被检测到的「起速 / 掉速」事件放大图。
+
+```
+┌───────────────────────┬───────────────────────┐
+│ Op Mode               │ Logging               │  ← 第 1 行：log 与 opmode
+├───────────────────────┼───────────────────────┤
+│ 小飞轮 目标/当前（1s 窗口）│ 大飞轮 目标/当前（1s 窗口）│  ← 第 2 行：1s 滚动窗口
+├───────────────────────┼───────────────────────┤
+│ 小飞轮 全时间 目标/当前   │ 大飞轮 全时间 目标/当前   │  ← 第 3 行：全时间
+├───────────────────────┴───────────────────────┤
+│ 飞轮事件（自动检测：起速 / 掉速）                 │  ← 第 4 行：事件放大图
+└───────────────────────────────────────────────┘
+```
+
+- 第 2 行：以 1 s 窗口滚动的目标 / 当前转速，**目标 = 橙色，当前 = 蓝色**，和 Dashboard 自带 Graph 一样按最新遥测批刷新。
+- 第 3 行：从「开转」开始累积的全时间曲线，横轴是开转后的秒数；开转时刻取该飞轮第一条 `目标 > 0` 的样本。
+- 第 4 行：事件卡片。每检测到一次起速 / 掉速，立即冻结一张放大图（0.3 s 前置 + 事件 + 1 s 后置）。
+  卡片是**静态画一次**的，检测完成后不再逐帧重绘，不影响帧率。标题里给出：
+
+  | 内容 | 说明 |
+  | --- | --- |
+  | 事件类型 | `起速 0 → 运转` / `起速 提速` / `掉速 / 回速` |
+  | 绝对时间 | `HH:MM:SS.mmm`（本机时钟） |
+  | 开转后 | 相对该飞轮第一次开转的时间 |
+  | 掉速 | `跌深 N (x%) · 回速 t s` + `峰值 duty · 超调` |
+  | 起速 | `from → to tick/s · 起速 t s` + `峰值 duty` |
+
+  图内虚线：目标线（橙）、±2% 容差带（灰）、掉速谷值（红）。
+
+## 数据来源：自动识别键名
+
+页面顶部会打印当前命中的键名（`数据源：…`），三种飞轮程序都能直接用，不需要改配置：
+
+| 程序 | 目标键 | 当前键 |
+| --- | --- | --- |
+| Turret / Shooter（正式车） | `shooterBig speed target (tick/s)` | `shooterBig speed current (tick/s)` |
+| FlywheelTest / 模拟 OpMode | `Big target (tick/s)` | `Big current (tick/s)` |
+| FlywheelRun（单电机台架） | `target` + `flywheel side` | `velocity` + `flywheel side` |
+
+- 键名按「设备专有 → 台架扁平」的顺序匹配，谁先出现用谁。
+- 台架扁平键（`target` / `velocity` / `duty`）必须带 `flywheel side`（`BIG` / `SMALL`）才知道属于哪个飞轮；
+  `FlywheelRun` 已自动发布该键。没有该键时默认算作大飞轮。
+- 小飞轮的扁平键（`Small target (tick/s)` 等）来自 `FlywheelTest`，两个飞轮会同时出图。
+
+## 事件判定规则
+
+规则照搬 `tools/tuning/analyze_launch_events.py`，参数在 `src/flywheel/constants.ts` 里改：
+
+| 参数 | 值 | 含义 |
+| --- | --- | --- |
+| `MIN_TARGET` | 500 tick/s | 目标低于它的段不检测（待机） |
+| `TARGET_BAND` | 2% | 稳态容差带（掉速判定 / 回速判定都用它） |
+| `TARGET_QUANT_STEP` | 20 tick/s | 转速量化步长，防止小目标时带宽过窄 |
+| `DROP_DELTA_ABS` / `DROP_DELTA_FRAC` | 100 / 6% | 掉速触发：`目标 - 当前 > max(100, 6%·目标)` |
+| `SETTLE_FRAMES` / `RECOVER_FRAMES` | 10 帧（约 0.2 s @20 ms） | 连续 10 帧进带才算稳定 / 回速 |
+| `ARM_FRAMES` / `ARM_MIN_MS` | 10 帧 / 250 ms | 先稳定才允许触发掉速（避免起速阶段的假掉速） |
+| `STEP_THRESHOLD` | 500 tick/s | 目标阶跃 ≥ 它才算一次起速事件 |
+
+- **起速**：目标从 0 抬到 ≥ 500（`0 → 运转`），或从已有转速再抬 ≥ 500（`运转 → 更高`，包含「还没稳就再抬」的合并情况）。
+  事件在连续 10 帧进带后结束（记为「起速 t s」），超过 8 s 没稳也收尾（记为「未稳定」）。
+- **掉速**：稳态段内误差超过触发阈值开始，连续 10 帧回到 2% 带内结束；记录跌深、回速时间、峰值 duty、超调。
+- 目标一变就丢弃尚未回速的掉速事件（和 python 脚本一致：只统计完整掉速）。
+- 事件图只采该目标段的样本，目标切换后立即收尾，避免把下一段的上升算成「超调」。
+
+## 保留策略
+
+- 全时间曲线保留最近 30 分钟（`HISTORY_RETENTION_MS`），事件最多存 200 条（`MAX_EVENTS`）。
+- 事件图最多同时显示最近 15 张（`MAX_EVENT_CARDS`），更早的事件只保留文字元数据，
+  点击「更早的事件」展开；需要原始曲线时用 Logging 导出的 CSV 反算（`tools/tuning/analyze_launch_events.py`）。
+- 「清空」按钮清掉事件与历史；**下一次 OpMode 启动时自动清空**（同一 OpMode 停止后数据保留，方便复盘）。
+
+## 没有机器时：模拟 OpMode
+
+`FlywheelDashTest (Sim)`（`TeamCode/.../OpModes/FlywheelDashTestOpMode.java`）不接硬件，按一阶惯性模型生成
+两个飞轮的目标 / 当前转速，键名与 `FlywheelTest` 一致：
+
+- 周期 10 s：0 → 低速档（大 1600 / 小 1200）→ 低速档内 0.15 s 掉速扰动 → 高速档（大 2200 / 小 1800）→ 0。
+- 参数在 Dashboard 的 `FlywheelDashTestOpMode` 分组里实时可改（`simTauSec`、`simDipDepth`、`simCycleSec` 等）。
+- 用来验证：键名识别、1 s 窗口、全时间图、起速 / 掉速自动检测与事件卡片。
+
+## 构建与部署
+
+```powershell
+cd dashboard-client
+New-Item -ItemType Directory -Force .tmp
+$env:TMP = $env:TEMP = (Resolve-Path .tmp).Path
+node .\node_modules\typescript\bin\tsc --noEmit          # 内存紧张时加 --max-old-space-size=3072
+node .\node_modules\vite\bin\vite.js build
+
+# 把构建产物同步进 APK 的 assets（必须保留 assets/ 子目录）
+Remove-Item ..\TeamCode\src\main\assets\dash\* -Recurse -Force
+Copy-Item .\dist\* ..\TeamCode\src\main\assets\dash -Recurse -Force
+
+cd ..
+$env:JAVA_HOME = 'C:\Program Files\Java\jdk-20'
+.\gradlew.bat :TeamCode:assembleDebug
+adb install -r TeamCode\build\outputs\apk\debug\TeamCode-debug.apk
+```
+
+装好后打开 `http://192.168.43.1:8080/dash`（或 Dashboard 的地址），下拉框选 **Flywheel**，
+按 `Ctrl+Shift+R` 强刷一次确保加载新前端。
+
+## 文件清单
+
+| 文件 | 作用 |
+| --- | --- |
+| `src/components/views/flywheel/FlywheelLayout.tsx` | 预设的 4 行布局，唯一挂载 `useFlywheelIngest()` 的地方 |
+| `.../FlywheelVelocityView.tsx` | 1 s 滚动窗口（复用 Dashboard 的 GraphCanvas） |
+| `.../FlywheelFullView.tsx` | 全时间图（自绘 canvas） |
+| `.../FlywheelEventArea.tsx` | 事件区：卡片网格、更早事件、清空 |
+| `.../FlywheelEventTile.tsx` | 单张静态事件卡片 |
+| `src/flywheel/engine.ts` | 遥测历史 + 两个检测器的唯一入口（单例 `flywheelEngine`） |
+| `src/flywheel/detect.ts` | 起速 / 掉速状态机（与 python 脚本同口径） |
+| `src/flywheel/keys.ts` | 键名自动识别（三种程序） |
+| `src/flywheel/constants.ts` | 全部阈值与颜色 |
+| `src/flywheel/chart.ts` | 通用 canvas 折线图（坐标轴 / 参考线 / 区间 / 抽稀） |
+| `src/flywheel/eventChart.ts` | 事件放大图 + 卡片文案 |

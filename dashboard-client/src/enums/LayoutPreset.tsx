@@ -15,6 +15,7 @@ import RecorderView from '@/components/views/RecorderView/RecorderView';
 import HardwareView from '@/components/views/HardwareView';
 import HardwareConfigView from '@/components/views/HardwareConfigView';
 import TestGraphView from '@/components/views/TestGraphView';
+import FlywheelLayout from '@/components/views/flywheel/FlywheelLayout';
 
 const LayoutPreset = {
   DEFAULT: 'DEFAULT',
@@ -22,6 +23,7 @@ const LayoutPreset = {
   GRAPH: 'GRAPH',
   ORIGINAL: 'ORIGINAL',
   TEST: 'TEST',
+  FLYWHEEL: 'FLYWHEEL',
   CONFIGURABLE: 'CONFIGURABLE',
 } as const;
 
@@ -167,6 +169,11 @@ const LAYOUT_DETAILS: { [key in Values<typeof LayoutPreset>]: Layout } = {
         </Tile>
       </TileGrid>
     ),
+  },
+  [LayoutPreset.FLYWHEEL]: {
+    name: 'Flywheel',
+    // 飞轮专用预设：Logging/OpMode + 两轮 1s 目标/当前 + 两轮全时间总图 + 事件图
+    content: <FlywheelLayout />,
   },
   [LayoutPreset.CONFIGURABLE]: {
     name: 'Custom',

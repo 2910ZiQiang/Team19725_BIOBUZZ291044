@@ -113,7 +113,7 @@ public final class DashboardFieldPublisher {
             ys[i] = p.position.y;
         }
         c.setStroke("#9E9E9E");        // 淡灰色，与 Road Runner 默认的规划轨迹颜色区分
-        c.setStrokeWidth(1.5);
+        c.setStrokeWidth(2);           // dashboard 0.5.1 的 Canvas.setStrokeWidth 只接受 int
         c.strokePolyline(xs, ys);
     }
 }
