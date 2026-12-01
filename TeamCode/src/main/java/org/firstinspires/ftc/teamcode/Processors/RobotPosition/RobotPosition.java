@@ -23,6 +23,7 @@ import org.firstinspires.ftc.teamcode.RoadRunner.MecanumDrive;
 import org.firstinspires.ftc.teamcode.utility.Geometry.ConvexPolygon;
 import org.firstinspires.ftc.teamcode.Parameter.HypParams;
 import org.firstinspires.ftc.teamcode.utility.filter.EMA;
+import org.firstinspires.ftc.teamcode.utility.DashboardFieldPublisher;
 //负责除视觉以外的所有状态估计
 @Config
 public class RobotPosition {
@@ -120,6 +121,9 @@ public class RobotPosition {
 
         instance.currentPose = initpose != null ? initpose : new Pose2d(0,0,0);
 
+        // --- 每次 init 清空 Dashboard 轨迹历史，避免上一局的灰色 polyline 残留 ---
+        DashboardFieldPublisher.reset();
+
         // ---- 球门选择：保存队伍颜色并刷新默认球门（AudienceUp） ----
         instance.teamColor = (teamColor != null) ? teamColor : TeamColor.RED;
         instance.goalDown = false;
@@ -203,6 +207,10 @@ public class RobotPosition {
         if (ballCounter != null) {
             ballCounter.update(ballMode);
         }
+
+        // --- 每帧发布 FTC Dashboard Field overlay + 速度遥测 ---
+        // 所有 OpMode 都在主循环里调用一次本方法，因此这一行即覆盖全部自动/手动 OpMode
+        DashboardFieldPublisher.publish(currentPose, currentVelocity2d, getVx(), getVy());
 
         return currentPose;
     }

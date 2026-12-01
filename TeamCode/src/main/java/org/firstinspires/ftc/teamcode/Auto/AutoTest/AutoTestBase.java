@@ -16,6 +16,7 @@ import org.firstinspires.ftc.teamcode.Parameter.TeamColor;
 import org.firstinspires.ftc.teamcode.Processors.RobotPosition.RobotPosition;
 import org.firstinspires.ftc.teamcode.Processors.VisionLocalizer.MT1Localizer;
 import org.firstinspires.ftc.teamcode.RoadRunner.MecanumDrive;
+import org.firstinspires.ftc.teamcode.utility.DashboardFieldPublisher;
 
 /**
  * AutoTest 测试族公共骨架（<b>非比赛程序</b>）。
@@ -136,6 +137,9 @@ public abstract class AutoTestBase extends LinearOpMode {
 
     /** 初始化底盘：视觉组走融合定位，失败或纯路径组走 Pinpoint 内置里程计。 */
     private void initDrive(Pose2d start, boolean blue, boolean wantVision) {
+        // 每次 init 都清空 Dashboard 轨迹历史，防止上一局（包括 Vision 组）的灰色 polyline 残留
+        DashboardFieldPublisher.reset();
+
         if (wantVision) {
             try {
                 RobotPosition.RobotPositioninit(
@@ -156,12 +160,27 @@ public abstract class AutoTestBase extends LinearOpMode {
         visionActive = false;
     }
 
-    /** 逐帧推进定位：融合组必须走 RobotPosition（EKF 唯一推进点），否则直接推进 MecanumDrive。 */
+    /**
+     * 逐帧推进定位 + 发布 Dashboard Field。
+     * 融合组走 RobotPosition（publish 已在 update() 末尾），纯路径组直接
+     * 推进 MecanumDrive 后在本方法补 publish。
+     */
     private void updatePose() {
         if (visionActive) {
             RobotPosition.getInstance().update();
         } else {
             drive.updatePoseEstimate();
+            Pose2d pose = drive.localizer.getPose();
+            PoseVelocity2d v = drive.getLastVelocity();
+            if (v != null) {
+                double theta = pose.heading.toDouble();
+                double vxB = v.linearVel.x, vyB = v.linearVel.y;
+                double vxF = vxB * Math.cos(theta) - vyB * Math.sin(theta);
+                double vyF = vxB * Math.sin(theta) + vyB * Math.cos(theta);
+                DashboardFieldPublisher.publish(pose, v, vxF, vyF);
+            } else {
+                DashboardFieldPublisher.publish(pose, v, 0, 0);
+            }
         }
     }
 
