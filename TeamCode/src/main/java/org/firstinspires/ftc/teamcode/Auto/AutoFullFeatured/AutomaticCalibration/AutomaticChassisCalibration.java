@@ -168,7 +168,7 @@ public class AutomaticChassisCalibration extends LinearOpMode {
     private final EMA omegaEma = new EMA(Cal.EMA_ALPHA);
     private final EMA alphaEma = new EMA(Cal.EMA_ALPHA);
     private boolean estInit;
-    private double lastPosTicks, lastTimeMs, lastOmega;
+    private double lastVelTicksPerSec, lastTimeMs, lastOmega;
     private double wheelVelTicks, wheelAccelTicks, omega, omegaAccel;
 
     // ---- 手柄边沿 ----
@@ -421,18 +421,32 @@ public class AutomaticChassisCalibration extends LinearOpMode {
         wheelAccelTicks = 0;
         omega = 0;
         omegaAccel = 0;
+        lastVelTicksPerSec = 0;
         lastOmega = 0;
     }
 
-    /** 由编码器差分 + EMA 更新轮速 / 轮加速度 / 角速度 / 角加速度估计。 */
+    /**
+     * 从定位器（Pinpoint + 融合 EKF）直接取前进方向体坐标系速度，换算到
+     * 底盘电机的 tick/s 量纲，再经 EMA 平滑得到轮速与轮加速度估计。
+     *
+     * <p>绕过了未接线的底盘电机编码器（{@code wheelForwardTicks()} 恒返回 0），
+     * 改用地面上的独立里程计，标定前馈 kS/kV/kA 的速度数据源因此与
+     * {@code MecanumDrive.PARAMS.inPerTick} 保持一致。
+     */
     private void updateEstimators() {
         long nowMs = (long) phaseTimer.milliseconds();
-        double pos = wheelForwardTicks();
+        // linearVel.x 是体坐标系前进方向速度（in/s），除以 inPerTick 得到 tick/s
+        double velRaw = forwardVelTicksPerSec();
         double om = omegaRadps();
 
         if (!estInit) {
             estInit = true;
-            lastPosTicks = pos;
+            // 首次直接把当前速度喂进 EMA，避免从 0 跳变；加速度初值 0
+            wheelVelTicks = velEma.update(velRaw);
+            wheelAccelTicks = 0;
+            omega = omegaEma.update(om);
+            omegaAccel = 0;
+            lastVelTicksPerSec = wheelVelTicks;
             lastTimeMs = nowMs;
             lastOmega = om;
             return;
@@ -441,39 +455,33 @@ public class AutomaticChassisCalibration extends LinearOpMode {
         if (dt <= 0) {
             return;
         }
-        double rawVel = (pos - lastPosTicks) / dt;
-        double vel = velEma.update(rawVel);
-        wheelAccelTicks = accEma.update((vel - wheelVelTicks) / dt);
-        wheelVelTicks = vel;
+        wheelVelTicks = velEma.update(velRaw);
+        wheelAccelTicks = accEma.update((wheelVelTicks - lastVelTicksPerSec) / dt);
 
-        double rawOmega = (om - lastOmega) / dt;
         double omF = omegaEma.update(om);
         omegaAccel = alphaEma.update((omF - omega) / dt);
         omega = omF;
 
-        lastPosTicks = pos;
+        lastVelTicksPerSec = wheelVelTicks;
         lastTimeMs = nowMs;
         lastOmega = om;
     }
 
     /**
-     * 轮子「前进方向」位置（tick），对编码器正负号约定做运行时自适配。
+     * 前进方向体坐标系速度，单位 tick/s（与 SVA / KA 拟合所需量纲一致）。
      *
-     * <p>底盘右侧电机方向为 REVERSE，因此「前进」时右轮编码器读数的正负取决于 SDK 是否
-     * 对 REVERSE 电机取反，且各版本 / 接线可能不同。这里同时计算两种候选：
-     * <pre>
-     *   all = lf + lb + rb + rf        （各轮读数直接相加）
-     *   alt = lf + lb − rb − rf        （右侧取反后相加）
-     * </pre>
-     * 直线前进时，正确约定对应的候选值约为 {@code 4n} 而错误约定约为 {@code 0}，
-     * 故取<b>绝对值较大</b>者为前进方向速度，除以 4 得到单轮值。该做法对两种约定都成立。
+     * <p>优先使用 MecanumDrive.localizer 输出的速度（无论是纯 Pinpoint 还是
+     * 融合 EKF 都走同一个接口），不再从底盘电机编码器差分获取——底盘电机
+     * 编码器线未接时会恒返回 0，导致整条链路失效。
      */
-    private double wheelForwardTicks() {
-        double a = lf.getCurrentPosition() + lb.getCurrentPosition()
-                + rb.getCurrentPosition() + rf.getCurrentPosition();
-        double b = lf.getCurrentPosition() + lb.getCurrentPosition()
-                - rb.getCurrentPosition() - rf.getCurrentPosition();
-        return (Math.abs(a) >= Math.abs(b)) ? a / 4.0 : b / 4.0;
+    private double forwardVelTicksPerSec() {
+        PoseVelocity2d v = drive.getLastVelocity();
+        if (v == null) {
+            return 0;
+        }
+        // linearVel.x 已经是体坐标系前进方向 in/s（PinpointLocalizer 构造时已把
+        // 平行编码器方向设为 REVERSED，前进时 X 速度为正，与 setForwardPower 一致）
+        return v.linearVel.x / MecanumDrive.PARAMS.inPerTick;
     }
 
     private double battVolts() {
