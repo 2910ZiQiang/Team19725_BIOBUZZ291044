@@ -63,7 +63,7 @@ Auto/
 
 **AutoTest（8 个，非比赛）**：`Test: Slalom / HighSpeed / HiveLoop / FigureEight`
 与 `TestVision:` 同名四条 —— 纯 Pinpoint 与「融合 + AprilTag 即时校准」两组。
-四条路径合计包络为 88 × 22 in，收进 4 × 5 块标准地垫（96 × 120 in）以内；
+四条路径合计包络 84 × 28 in，完全落在 **3 × 4 块标准地垫（96 × 72 in）** 内，不需要整块场地；
 公共基类按 `Action.run()` 的正确语义持续执行（`true`=运行中，`false`=完成）。
 详见 [AutoTest/测试说明.md](AutoTest/测试说明.md)。
 
@@ -128,7 +128,7 @@ Auto/
 | OpMode 名称唯一性 | 无重名；分组：`Auto` / `AutoRoutine` / `AutoTest` / `Calibration` |
 | `AREA_CYCLE_MODE` 覆盖 | 28 个自动 OpMode 全部具备（全功能 12 + 保守 12 + Routine 4） |
 | `SECOND_CYCLE_FIRST_AREA` 覆盖 | 同上 28 个全部具备 |
-| 文档与代码一致性 | 三份 `Actions.md`、`测试说明.md`、`标定操作指南.md`、底盘与时间最优指南、工程笔记已同步（默认 SECOND、铲尖基准、抬铲时机、三级开关、轨迹 60/80、4×5 地垫测试范围、Action 返回值语义） |
+| 文档与代码一致性 | 三份 `Actions.md`、`测试说明.md`、`标定操作指南.md`、底盘与时间最优指南、工程笔记已同步（默认 SECOND、铲尖基准、抬铲时机、三级开关、轨迹 60/80、3×4 地垫测试范围、Action 返回值语义） |
 
 ---
 
