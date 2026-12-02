@@ -44,6 +44,10 @@ public class Gen4Params {
     public static double vScaleMin = 0.85;
     public static double vScaleMax = 1.25;
     public static double tauBus = 1.0;
+    /** 掉速期快腿时间常数 (s)；≤0 关闭双时间尺度 */
+    public static double tauBusFast = 0.08;
+    /** 快腿→慢腿交接斜坡 (s) */
+    public static double busHandoffSec = 0.0;
 
     /** 把 {@link FlywheelParams#BIG} 的值抄进本容器（单向：BIG → 这里）。 */
     public static void syncFromBig() {
@@ -68,6 +72,8 @@ public class Gen4Params {
         vScaleMin = p.vScaleMin;
         vScaleMax = p.vScaleMax;
         tauBus = p.tauBus;
+        tauBusFast = p.tauBusFast;
+        busHandoffSec = p.busHandoffSec;
     }
 
     /** 把本容器的值灌进一个 {@link FlywheelParams} 实例（每帧调用，Dashboard 改动即时生效）。 */
@@ -92,6 +98,8 @@ public class Gen4Params {
         p.vScaleMin = vScaleMin;
         p.vScaleMax = vScaleMax;
         p.tauBus = tauBus;
+        p.tauBusFast = tauBusFast;
+        p.busHandoffSec = busHandoffSec;
         p.motorReversed = FlywheelParams.BIG.motorReversed;
         p.speedMax = FlywheelParams.BIG.speedMax;
     }
@@ -107,8 +115,8 @@ public class Gen4Params {
     public static String summary() {
         return String.format(java.util.Locale.US,
                 "kS=%.6g kff=%.6g kp=%.6g ki=%.6g iZone=- tauV=%.3f/%.3f "
-                        + "iFreeze=%.2f vNorm=%b vBusNom=%.2f tauBus=%.2f",
+                        + "iFreeze=%.2f vNorm=%b vBusNom=%.2f tauBus=%.2f fast=%.3f handoff=%.2f",
                 kS, kff, kp, ki, tauVMax, tauVMin,
-                iFreezeTimeoutSec, useVoltageNorm, vBusNominal, tauBus);
+                iFreezeTimeoutSec, useVoltageNorm, vBusNominal, tauBus, tauBusFast, busHandoffSec);
     }
 }
