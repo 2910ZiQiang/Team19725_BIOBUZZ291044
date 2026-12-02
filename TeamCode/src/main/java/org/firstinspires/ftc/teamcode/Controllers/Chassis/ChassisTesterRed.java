@@ -11,6 +11,7 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import org.firstinspires.ftc.teamcode.Parameter.HypParams;
 import org.firstinspires.ftc.teamcode.Parameter.TeamColor;
 import org.firstinspires.ftc.teamcode.Processors.RobotPosition.RobotPosition;
+import org.firstinspires.ftc.teamcode.Processors.FusionLocalizer.AdaptiveEKFLocalizer;
 import org.firstinspires.ftc.teamcode.Processors.VisionLocalizer.MT1Localizer;
 import org.firstinspires.ftc.teamcode.RoadRunner.Drawing;
 import org.firstinspires.ftc.teamcode.utility.ActionRunner;
@@ -111,7 +112,8 @@ public class ChassisTesterRed extends LinearOpMode {
             Pose2d pose = RobotPosition.getInstance().getPose2d();
             addToTrail(pose);
 
-            MT1Localizer mt1 = RobotPosition.getInstance().getFusionLocalizer().getMT1();
+            AdaptiveEKFLocalizer fusion = RobotPosition.getInstance().getFusionLocalizer();
+            MT1Localizer mt1 = fusion.getMT1();
             Pose2d mt1Pose = mt1.getPose();
             // 与 EKF 门控同口径：解算成功且未被拒（MIDDLE / 对侧 TAG 帧的位姿不参与融合，也不作可视化）
             boolean mt1Usable = mt1.isValid() && mt1.isHiveEstimated() && !mt1.isEkfUpdateRejected();
@@ -127,6 +129,34 @@ public class ChassisTesterRed extends LinearOpMode {
             telemetry.addData("Pinpoint pose",
                     formatPose(RobotPosition.getInstance().getFusionLocalizer().getOdom().getPose()));
             telemetry.addData("MT1 usable", mt1Usable);
+
+            // ---- 实时视觉定位（与 AimModelCalibrationTuner 同口径）----
+            if (mt1Usable) {
+                telemetry.addData("Vision pose", formatPose(mt1Pose));
+                // 视觉与融合位姿之差：用于观察「收敛快慢 / 跳变 / 长期不靠近」
+                double dPos = Math.hypot(mt1Pose.position.x - pose.position.x,
+                        mt1Pose.position.y - pose.position.y);
+                double dHeading = Math.toDegrees(Math.atan2(
+                        Math.sin(mt1Pose.heading.toDouble() - pose.heading.toDouble()),
+                        Math.cos(mt1Pose.heading.toDouble() - pose.heading.toDouble())));
+                telemetry.addData("Delta vision-fused", "%.2f in / %.1f deg", dPos, dHeading);
+            } else {
+                telemetry.addData("Vision pose", "n/a");
+            }
+            telemetry.addData("Vision hive / EKF", "%s / %s",
+                    mt1.getHiveState(), mt1Usable ? "accepted" : "rejected");
+
+            // ---- EKF 自适应噪声 / 协方差 / 门控：区分「R 爆炸致 K≈0」与「马氏门控自锁」----
+            double[] pDiag = fusion.getEKF().getCovarianceDiag();   // {var_x, var_y, var_theta}
+            double[] rDiag = fusion.getEKF().getRDiag();           // {r_x, r_y, r_theta}
+            double[] qDiag = fusion.getEKF().getQDiag();           // {q_x, q_y, q_theta}
+            double kx = pDiag[0] / (pDiag[0] + rDiag[0]);
+            double kTheta = pDiag[2] / (pDiag[2] + rDiag[2]);
+            telemetry.addData("EKF P diag (in²,in²,rad²)", "%.4f / %.4f / %.5f", pDiag[0], pDiag[1], pDiag[2]);
+            telemetry.addData("EKF R diag (in²,in²,rad²)", "%.4f / %.4f / %.5f", rDiag[0], rDiag[1], rDiag[2]);
+            telemetry.addData("EKF Q diag", "%.1e / %.1e / %.1e", qDiag[0], qDiag[1], qDiag[2]);
+            telemetry.addData("EKF K est (x,θ)", "%.4f / %.4f", kx, kTheta);
+            telemetry.addData("Mahalanobis gate", fusion.isLastGatePassed() ? "PASS" : "REJECT");
 
             // ---- 遥测：RobotPosition 的 HIVE 状态跟踪 ----
             telemetry.addLine("--- HIVE (RobotPosition) ---");
@@ -167,6 +197,14 @@ public class ChassisTesterRed extends LinearOpMode {
             packet.fieldOverlay().setStroke("#F44336");
             packet.fieldOverlay().setStrokeWidth(2);
             Drawing.drawRobot(packet.fieldOverlay(), pose);
+
+            // 视觉位姿 (绿色 = MT1 原始解算)；与 EKF 门控同口径，MIDDLE / 对侧 TAG 帧不画
+            // （与 AimModelCalibrationTuner 同一画法：蓝/红=融合，绿=视觉）
+            if (mt1Usable) {
+                packet.fieldOverlay().setStroke("#4CAF50");
+                packet.fieldOverlay().setStrokeWidth(2);
+                Drawing.drawRobot(packet.fieldOverlay(), mt1Pose);
+            }
 
             FtcDashboard.getInstance().sendTelemetryPacket(packet);
         }

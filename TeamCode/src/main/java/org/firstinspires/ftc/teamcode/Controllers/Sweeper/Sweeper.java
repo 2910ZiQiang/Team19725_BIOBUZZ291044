@@ -48,11 +48,11 @@ public class Sweeper {
     private Telemetry telemetry;
 
     /** 吃球功率 [-1,1]（todo: 实机标定） */
-    public static double EatPower = 0.7;
+    public static double EatPower = 0.9;
     /** 供球（送球进炮台）功率 [-1,1]（todo: 实机标定） */
-    public static double GiveBallPower = 0.7;
+    public static double GiveBallPower = 0.9;
     /** 反向吐球功率 [-1,1]（负值即反转） */
-    public static double OutputPower = -0.5;
+    public static double OutputPower = -0.7;
 
     /** 球道容量：球道计数（RobotPosition.getBallCount()）达到该值时自动停止吸球 */
     public static int BallMax = 4;

@@ -104,7 +104,7 @@ public class AdaptiveEKFLocalizer implements Localizer {
     public static double VEL_BOOST_MAX = 10.0;            // 角速度最大 Q 倍增因子 (坡度变化，较高)
     public static double ACCEL_BOOST_MAX = 4.0;         // 角加速度最大 Q 倍增因子 (冲击，较低)
 
-    public static double Q_BOOST_MAX = 30.0;
+    public static double Q_BOOST_MAX = 10.0;
     public static double Q_DECAY = 0.85;
 
     // ---- R 自适应: MT1 stdDev ----
@@ -116,7 +116,7 @@ public class AdaptiveEKFLocalizer implements Localizer {
     public static double STD_HIGH_INCH = 6.0;
 
     /** stdDev 阈值 (弧度) — 角度分量专用，对应 ≈2° / ≈10° */
-    public static double STD_LOW_ANGLE = 0.035;   // rad (≈2°)
+    public static double STD_LOW_ANGLE = 0.05;   // rad (≈2°)
     public static double STD_HIGH_ANGLE = 0.175;  // rad (≈10°)
 
     public static double R_MAX_SCALE = 20.0;
@@ -133,6 +133,8 @@ public class AdaptiveEKFLocalizer implements Localizer {
 
     /** R 基值缓存 (调试展示, 每实例独立) */
     private double rBase = 0.01;
+    /** 最近一帧马氏门控是否通过 (调试展示): false 表示视觉被门控拒绝, EKF 未更新 */
+    private boolean lastGatePassed = false;
 
     // ==================== 构造 ====================
 
@@ -251,15 +253,17 @@ public class AdaptiveEKFLocalizer implements Localizer {
         // 姿态交叉校验不通过 / 枢轴高度未标定), 此时 mt1.getPose() 是未经修正的受污染位姿, 直接丢弃。
         // isEkfUpdateRejected() 为 true 表示扫到了 HIVE 估算侧的对侧 TAG (两平面混合, 位姿会跳变):
         // 同样跳过融合, 但 MT1 的 hive 倾角/状态观测仍正常向上透传。
+        lastGatePassed = false;
         if (mt1.isValid() && mt1.isHiveEstimated() && !mt1.isEkfUpdateRejected()) {
             ekf.setR(adaptR());
             Pose2d visionPose = mt1.getPose();              // (英寸, 英寸, 弧度)
-            if (ekf.gateVision(
+            lastGatePassed = ekf.gateVision(
                     visionPose.position.x,
                     visionPose.position.y,
                     visionPose.heading.toDouble(),
                     GATE_THRESHOLD
-            )) {
+            );
+            if (lastGatePassed) {
                 ekf.update(
                         visionPose.position.x,                  // 英寸
                         visionPose.position.y,                  // 英寸
@@ -544,6 +548,12 @@ public class AdaptiveEKFLocalizer implements Localizer {
     public double getQBoostY() { return qBoostY; }
     /** @return θ 方向 Q 倍增因子 */
     public double getQBoostTheta() { return qBoostTheta; }
+
+    /**
+     * @return 最近一帧马氏门控是否通过。仅当 guard 通过（有效 + HIVE + 非对侧 TAG）
+     *         时才可能为 true；为 false 表示该帧视觉未进入 EKF 更新（被门控拒绝，或 guard 未通过）。
+     */
+    public boolean isLastGatePassed() { return lastGatePassed; }
 
     // ==================== 重置 ====================
 
