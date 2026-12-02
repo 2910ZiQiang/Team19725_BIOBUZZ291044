@@ -51,6 +51,52 @@ public final class DashboardFieldPublisher {
     }
 
     /**
+     * 仅记录一个新的实际轨迹点（位移小于 MIN_SEG_INCH 的帧会被跳过）。
+     *
+     * <p>不发送任何 Dashboard 数据、不创建 TelemetryPacket、不画图。
+     * 供在主循环里自己统一构造 packet 的 OpMode 调用（如 AutoTestBase）。
+     *
+     * @param pose 场坐标系下的当前位姿
+     */
+    public static void recordTrail(Pose2d pose) {
+        if (pose == null) {
+            return;
+        }
+        if (lastTrailPose == null
+                || pose.position.minus(lastTrailPose.position).norm() >= MIN_SEG_INCH) {
+            trail.add(new Pose2d(pose.position, pose.heading));
+            lastTrailPose = pose;
+            while (trail.size() > TRAIL_MAX_FRAMES) {
+                trail.remove(0);
+            }
+        }
+    }
+
+    /**
+     * 把最近的实际轨迹画成淡灰色 polyline 到给定 Canvas。
+     * 不发送 packet；调用方自己负责把 Canvas 所在的 TelemetryPacket 发出。
+     */
+    public static void drawTrail(Canvas c) {
+        if (c == null) {
+            return;
+        }
+        int n = trail.size();
+        if (n < 2) {
+            return;
+        }
+        double[] xs = new double[n];
+        double[] ys = new double[n];
+        for (int i = 0; i < n; i++) {
+            Pose2d p = trail.get(i);
+            xs[i] = p.position.x;
+            ys[i] = p.position.y;
+        }
+        c.setStroke("#9E9E9E");        // 淡灰色，与 Road Runner 默认的规划轨迹颜色区分
+        c.setStrokeWidth(2);           // dashboard 0.5.1 的 Canvas.setStrokeWidth 只接受 int
+        c.strokePolyline(xs, ys);
+    }
+
+    /**
      * 每帧发布 Field overlay + 速度遥测。
      *
      * @param pose       场坐标系下的当前位姿
@@ -65,15 +111,8 @@ public final class DashboardFieldPublisher {
             return;  // Dashboard 未启动或定位器未就绪，本帧静默跳过
         }
 
-        // --- 1. 轨迹缓存：位移够大才入队，静止时堆 150 个相同点浪费 overlay 容量 ---
-        if (lastTrailPose == null
-                || pose.position.minus(lastTrailPose.position).norm() >= MIN_SEG_INCH) {
-            trail.add(new Pose2d(pose.position, pose.heading));
-            lastTrailPose = pose;
-            while (trail.size() > TRAIL_MAX_FRAMES) {
-                trail.remove(0);
-            }
-        }
+        // --- 1. 轨迹缓存 ---
+        recordTrail(pose);
 
         // --- 2. 构造遥测 packet ---
         TelemetryPacket packet = new TelemetryPacket();
@@ -97,23 +136,5 @@ public final class DashboardFieldPublisher {
 
         // --- 3. 发送 ---
         dashboard.sendTelemetryPacket(packet);
-    }
-
-    /** 用淡灰色 polyline 绘制最近的实际轨迹。 */
-    private static void drawTrail(Canvas c) {
-        int n = trail.size();
-        if (n < 2) {
-            return;
-        }
-        double[] xs = new double[n];
-        double[] ys = new double[n];
-        for (int i = 0; i < n; i++) {
-            Pose2d p = trail.get(i);
-            xs[i] = p.position.x;
-            ys[i] = p.position.y;
-        }
-        c.setStroke("#9E9E9E");        // 淡灰色，与 Road Runner 默认的规划轨迹颜色区分
-        c.setStrokeWidth(2);           // dashboard 0.5.1 的 Canvas.setStrokeWidth 只接受 int
-        c.strokePolyline(xs, ys);
     }
 }

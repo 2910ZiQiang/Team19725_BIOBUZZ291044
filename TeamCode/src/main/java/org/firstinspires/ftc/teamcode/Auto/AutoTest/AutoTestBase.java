@@ -2,6 +2,7 @@ package org.firstinspires.ftc.teamcode.Auto.AutoTest;
 
 import com.acmerobotics.dashboard.FtcDashboard;
 import com.acmerobotics.dashboard.canvas.Canvas;
+import com.acmerobotics.dashboard.config.Config;
 import com.acmerobotics.dashboard.telemetry.TelemetryPacket;
 import com.acmerobotics.dashboard.telemetry.MultipleTelemetry;
 import com.acmerobotics.roadrunner.Action;
@@ -19,11 +20,6 @@ import org.firstinspires.ftc.teamcode.Processors.VisionLocalizer.MT1Localizer;
 import org.firstinspires.ftc.teamcode.RoadRunner.Drawing;
 import org.firstinspires.ftc.teamcode.RoadRunner.MecanumDrive;
 import org.firstinspires.ftc.teamcode.utility.DashboardFieldPublisher;
-import org.firstinspires.ftc.teamcode.utility.DriverStationTelemetry;
-import com.qualcomm.robotcore.eventloop.opmode.Config;
-
-import java.util.ArrayList;
-import java.util.List;
 
 /**
  * AutoTest 测试族公共骨架（<b>非比赛程序</b>）。
@@ -72,12 +68,6 @@ public abstract class AutoTestBase extends LinearOpMode {
 
     private static final PoseVelocity2d STOP = new PoseVelocity2d(new Vector2d(0, 0), 0);
 
-    /** 最近实际走过的轨迹点（给 Dashboard Field 灰色 polyline 用，上限 150 ≈ 3 s） */
-    private static final int TRAIL_MAX_FRAMES = 150;
-    private static final double MIN_SEG_INCH  = 0.2;
-    private final List<Pose2d> trail = new ArrayList<>(TRAIL_MAX_FRAMES + 1);
-    private Pose2d lastTrailPose = null;
-
     @Override
     public final void runOpMode() {
         telemetry = new MultipleTelemetry(telemetry, FtcDashboard.getInstance().getTelemetry());
@@ -116,12 +106,14 @@ public abstract class AutoTestBase extends LinearOpMode {
         updatePose();
 
         Action route = buildRoute(drive, start, blue);
-        trail.clear();
-        lastTrailPose = null;
         boolean done = false;
 
         while (opModeIsActive()) {
-            // 1. 推进定位（纯路径组在本方法末尾用 publish 发这一帧的实际轨迹 + 位姿）
+            // 1. 推进定位 + 记录实际轨迹点（两套模式都直接用 drive.updatePoseEstimate()，
+            //    因为 MecanumDrive.localizer 在 visionActive 模式下就是融合定位器本身，
+            //    updatePoseEstimate() 内部会推进 EKF，效果等价于 RobotPosition.update() 里那一行，
+            //    但跳过了 HIVE 状态跟踪、goalPose 计算、ballCounter.update() 等 AutoTest 不需要的开销，
+            //    更重要的是避免了 RobotPosition.update() 末尾再发一个 Dashboard packet 导致叠加冲突）
             updatePose();
             if (visionActive) {
                 maybeCorrectVision(timer.milliseconds());
@@ -144,7 +136,9 @@ public abstract class AutoTestBase extends LinearOpMode {
             }
 
             // 2c. 画实际走过的灰色轨迹 + 当前机器人位姿
-            drawActualTrail(c);
+            //     实际轨迹统一由 DashboardFieldPublisher 的静态 trail 列表维护
+            //     （updatePose() 末尾调 recordTrail(pose)）
+            DashboardFieldPublisher.drawTrail(c);
             Pose2d pose = drive.localizer.getPose();
             c.setStroke("#3F51B5");
             Drawing.drawRobot(c, pose);
@@ -207,31 +201,26 @@ public abstract class AutoTestBase extends LinearOpMode {
     }
 
     /**
-     * 逐帧推进定位 + 把当前位姿记入实际轨迹历史。
+     * 逐帧推进定位 + 记录实际轨迹点。
      *
-     * <p>纯路径组直接推进 MecanumDrive.updatePoseEstimate()；视觉组走 RobotPosition.update()
-     * （内部同样推进里程计 + EKF + 可选视觉校准）。两组最后都在这里把当前 pose 记入 trail——
-     * 主循环里的统一 packet 会把 trail 画成灰色 polyline、当前 pose 画成蓝色机器人。
+     * <p>两套模式（纯 Pinpoint / 视觉融合）都直接调 {@code drive.updatePoseEstimate()}。
+     * 原因：visionActive 模式下 {@code drive.localizer} 就是融合定位器本身
+     * （见 {@link RobotPosition#RobotPositioninit}），{@code updatePoseEstimate()} 内部会调
+     * {@code localizer.update()} 推进 EKF，与走 {@link RobotPosition#update} 的效果等价；
+     * 但跳过了后者末尾硬编码的 {@link DashboardFieldPublisher#publish}——那个 publish 会
+     * 自己发一个 Dashboard packet，与 AutoTestBase 主循环的统一 packet 叠加，造成 Field 图层
+     * 两套机器人 + 两套灰色轨迹 + Chart 键名重复（这正是本轮 P1 修复的目标）。
      *
-     * <p>注意：本方法<b>不再</b>单独 send TelemetryPacket；所有 fieldOverlay 操作统一在主循环
-     * 的同一个 packet 里完成，避免覆盖。
+     * <p>轨迹点维护统一委托给 {@link DashboardFieldPublisher#recordTrail(Pose2d)}；
+     * 主循环里通过 {@link DashboardFieldPublisher#drawTrail(Canvas)} 画到统一 packet 上。
+     *
+     * <p>注意：本方法<b>不再</b>发送任何 Dashboard 数据；所有 fieldOverlay 操作统一在主循环
+     * 的同一个 packet 里完成。
      */
     private void updatePose() {
-        if (visionActive) {
-            RobotPosition.getInstance().update();
-        } else {
-            drive.updatePoseEstimate();
-        }
-        // 两组都在这里记录实际走过的轨迹（用于主循环的 drawActualTrail）
+        drive.updatePoseEstimate();
         Pose2d pose = drive.localizer.getPose();
-        if (lastTrailPose == null
-                || pose.position.minus(lastTrailPose.position).norm() >= MIN_SEG_INCH) {
-            trail.add(new Pose2d(pose.position, pose.heading));
-            lastTrailPose = pose;
-            while (trail.size() > TRAIL_MAX_FRAMES) {
-                trail.remove(0);
-            }
-        }
+        DashboardFieldPublisher.recordTrail(pose);
     }
 
     /**
@@ -295,24 +284,6 @@ public abstract class AutoTestBase extends LinearOpMode {
             showDriverStationTelemetry(timer.seconds(), true);
             sleep(20);
         }
-    }
-
-    /** 把最近实际走过的轨迹（灰色 polyline）画到 Dashboard Field overlay 上。 */
-    private void drawActualTrail(Canvas c) {
-        int n = trail.size();
-        if (n < 2) {
-            return;
-        }
-        double[] xs = new double[n];
-        double[] ys = new double[n];
-        for (int i = 0; i < n; i++) {
-            Pose2d p = trail.get(i);
-            xs[i] = p.position.x;
-            ys[i] = p.position.y;
-        }
-        c.setStroke("#BDC3C7");   // 浅灰 —— 与规划轨迹的彩色形成对比
-        c.setStrokeWidth(2);
-        c.strokePolyline(xs, ys);
     }
 
     /** Driver Station 遥测（独立 MultipleTelemetry 链路，不影响 Dashboard Field）。 */
