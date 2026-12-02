@@ -19,6 +19,8 @@ import org.firstinspires.ftc.teamcode.Processors.VisionLocalizer.MT1Localizer;
 import org.firstinspires.ftc.teamcode.RoadRunner.Drawing;
 import org.firstinspires.ftc.teamcode.RoadRunner.MecanumDrive;
 import org.firstinspires.ftc.teamcode.utility.DashboardFieldPublisher;
+import org.firstinspires.ftc.teamcode.utility.DriverStationTelemetry;
+import com.qualcomm.robotcore.eventloop.opmode.Config;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -39,6 +41,7 @@ import java.util.List;
  *       轨迹照常执行，不会停车或重新规划。</li>
  * </ul>
  */
+@Config
 public abstract class AutoTestBase extends LinearOpMode {
 
     /** 测试名（遥测与 Dashboard 显示） */
