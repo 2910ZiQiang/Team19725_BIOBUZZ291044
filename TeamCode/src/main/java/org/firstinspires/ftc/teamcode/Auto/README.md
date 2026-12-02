@@ -27,6 +27,9 @@ Auto/
 ├── AutoTest/                  底盘测试（8 个 OpMode + 3 个辅助类 + 路径图）
 │   ├── AutoTestBase / AutoTestPaths / AutoTestConfig
 │   └── 测试说明.md
+├── AutoPathTest/              路径类型测试（6 个 OpMode + 基类 + 路径库）
+│   ├── PathTestBase / PathTestPaths
+│   └── 测试说明.md
 ├── 工程笔记.md / .docx         面向评委的两页工程笔记
 └── README.md                  本文件
 ```
@@ -66,6 +69,14 @@ Auto/
 四条路径合计包络 84 × 28 in，完全落在 **3 × 4 块标准地垫（96 × 72 in）** 内，不需要整块场地；
 公共基类按 `Action.run()` 的正确语义持续执行（`true`=运行中，`false`=完成）。
 详见 [AutoTest/测试说明.md](AutoTest/测试说明.md)。
+
+**AutoPathTest（6 个，非比赛）**：`PathTest: All / Line / Strafe / Spline / Turn / Combo`
+—— **只测路径**，只用 Pinpoint，起点任意（Dashboard 面板可改 `START_X_IN/Y_IN/HEADING_DEG`）。
+逐项覆盖 Road Runner 1.0.1 的全部 16 个 `lineToX/Y`、`strafeTo`、`splineTo` 航向变体，
+加 `setTangent` / `setReversed` / `turn` / `turnTo`，以及经典组合（正方形平移、来回往返）。
+六条路径总包络 41.5 × 28 in（含机身 59.5 × 46 in），同样落在 3 × 4 块地垫内。
+每帧只发**一个** TelemetryPacket，同时画出规划路径与当前位置，`check` 键输出 `PLAN+POSE OK` 自检。
+详见 [AutoPathTest/测试说明.md](AutoPathTest/测试说明.md)。
 
 **标定**：`Cal: Chassis SVA/PID`（`AutoFullFeatured/AutomaticCalibration`），
 详见 [标定操作指南](AutoFullFeatured/AutomaticCalibration/标定操作指南.md)。
@@ -113,6 +124,7 @@ Auto/
 | [AutoConservative/AutoActions/Actions.md](AutoConservative/AutoActions/Actions.md) | 保守版实现与差异说明 |
 | [AutoRoutine/Actions.md](AutoRoutine/Actions.md) | 固定路线 7/10 状态机、点位表、吸球流程 |
 | [AutoTest/测试说明.md](AutoTest/测试说明.md) | 4 条测试路径、视觉校准规则、遥测判读、故障排查 |
+| [AutoPathTest/测试说明.md](AutoPathTest/测试说明.md) | 16 个路径方法覆盖矩阵、起点任意实现、场地包络、Dashboard 双路可视化自检 |
 | [AutoFullFeatured/AutomaticCalibration/标定操作指南.md](AutoFullFeatured/AutomaticCalibration/标定操作指南.md) | 底盘 SVA / PID 标定：前置条件、流程、参数回填 |
 | [工程笔记.md](工程笔记.md) | 面向评委的工程说明（Word 版同名 `.docx`） |
 | `AutoFullFeatured/AutoActions/避障.md`、`AutoConservative/AutoActions/避障.md` | **设计草案**：基于距离传感器的前向避障（`DistanceProcessor` + 避障 Action），当前尚未实现 |
@@ -125,7 +137,7 @@ Auto/
 |---|---|
 | `:TeamCode:compileDebugJavaWithJavac` | 通过（仅 JDK source/target 8 的既有警告） |
 | `:TeamCode:testDebugUnitTest` | 全部通过 |
-| OpMode 名称唯一性 | 无重名；分组：`Auto` / `AutoRoutine` / `AutoTest` / `Calibration` |
+| OpMode 名称唯一性 | 无重名；分组：`Auto` / `AutoRoutine` / `AutoTest` / `PathTest` / `Calibration` |
 | `AREA_CYCLE_MODE` 覆盖 | 28 个自动 OpMode 全部具备（全功能 12 + 保守 12 + Routine 4） |
 | `SECOND_CYCLE_FIRST_AREA` 覆盖 | 同上 28 个全部具备 |
 | 文档与代码一致性 | 三份 `Actions.md`、`测试说明.md`、`标定操作指南.md`、底盘与时间最优指南、工程笔记已同步（默认 SECOND、铲尖基准、抬铲时机、三级开关、轨迹 60/80、3×4 地垫测试范围、Action 返回值语义） |
@@ -140,4 +152,6 @@ Auto/
    `START_SHOTS` 三个 `public static` 字段，并加入 init 遥测。
 3. **新增点位**：一律写入 `HypParams`，不要在 OpMode 里写死坐标。
 4. **新增 Action**：在对应 `AutoActions/Actions.md` 的清单表登记构造参数、目标位姿来源与遥测键。
-5. **测试程序与比赛程序隔离**：`AutoTest` 只读场地、不写参数、不参与比赛，修改时勿引入对比赛族的依赖。
+5. **测试程序与比赛程序隔离**：`AutoTest` 与 `AutoPathTest` 只读场地、不写参数、不参与比赛，
+   修改时勿引入对比赛族的依赖。`AutoPathTest` 还额外保证「每帧只发一个 TelemetryPacket」，
+   任何新增遥测都必须画进同一个 packet，否则会擦掉 Dashboard 场地图。
