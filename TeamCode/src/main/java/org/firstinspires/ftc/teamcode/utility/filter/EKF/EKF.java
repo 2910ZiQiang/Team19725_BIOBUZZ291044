@@ -1,5 +1,7 @@
 package org.firstinspires.ftc.teamcode.utility.filter.EKF;
 
+import com.acmerobotics.dashboard.config.Config;
+
 import java.util.List;
 
 import org.ejml.simple.SimpleMatrix;
@@ -15,7 +17,16 @@ import org.firstinspires.ftc.teamcode.utility.filter.ReplayBuffer;
  * 参考: Kou & Haggenmiller (2023), "Extended Kalman Filter State Estimation
  *       for Autonomous Competition Robots"
  */
+@Config
 public class EKF {
+
+    /**
+     * 按轴门控阈值（Dashboard 可调），归一化新息 |y_i|/sqrt(S_ii) 超过阈值时仅冻结该轴修正。
+     * 位置 x/y 用较宽阈值（10·√S，容纳重捕获期的真实大残差），航向 θ 用较严阈值；
+     * 这样位置轴的离群噪声不再否决航向(θ)修正，瞄准期间航向每帧都被拉正。
+     */
+    public static double AXIS_GATE_XY = 10.0;
+    public static double AXIS_GATE_THETA = 5.0;
 
     /** 状态向量 [x, y, theta] (3x1) */
     private SimpleMatrix state;
@@ -222,14 +233,28 @@ public class EKF {
 
         // ---- 2. 新息 y_innov = z - H*x (H=I, 所以 y_innov = z - x) ----
         SimpleMatrix yInnov = z.minus(state);
-        // 角度新息需要归一化到 [-π, π]
-        yInnov.set(2, 0, normalizeAngle(yInnov.get(2, 0)));
+        // 角度新息归一化到 [-π, π]，并钳制到 ±30°：防止解锁后单帧大角度硬拽。
+        // 钳制的是新息而非状态，多次更新可累计修正任意大误差（如 60° 分几帧修完）。
+        double dTh = normalizeAngle(yInnov.get(2, 0));
+        dTh = Math.max(-Math.toRadians(30), Math.min(Math.toRadians(30), dTh));
+        yInnov.set(2, 0, dTh);
 
         // ---- 3. 新息协方差 S = H * P * H^T + R ----
         SimpleMatrix S = H.mult(P).mult(H.transpose()).plus(R);
 
         // ---- 4. 卡尔曼增益 K = P * H^T * S^{-1} ----
         SimpleMatrix K = P.mult(H.transpose()).mult(safeInvert(S));
+
+        // ---- 4.5 按轴独立门控：某轴新息过大时仅冻结该轴，其余轴照常修正 ----
+        // 归一化新息 |y_i|/sqrt(S_ii) 超过该轴阈值 → K 第 i 行清零（状态第 i 轴本帧不更新）。
+        // x/y 用 AXIS_GATE_XY(10)，θ 用 AXIS_GATE_THETA(5)；位置离群不再否决航向修正。
+        for (int i = 0; i < 3; i++) {
+            double gate = (i == 2) ? AXIS_GATE_THETA : AXIS_GATE_XY;
+            double s = S.get(i, i);
+            if (Math.abs(yInnov.get(i, 0)) > gate * Math.sqrt(s)) {
+                K.setRow(i, 0, 0.0, 0.0, 0.0);
+            }
+        }
 
         // ---- 5. 状态更新 x = x + K * y_innov ----
         state = state.plus(K.mult(yInnov));

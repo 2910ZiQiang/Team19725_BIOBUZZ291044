@@ -44,15 +44,32 @@ import org.firstinspires.ftc.teamcode.utility.filter.EKF.EKF;
  *   <li>不确定性方向与旋转轴垂直: pitch 绕 body Y → X 方向腾空, roll 绕 body X → Y 方向腾空</li>
  * </ul>
  *
- * <p><b>R 自适应</b>: MT1 各方向 stdDev → 各方向独立 R 矩阵
+ * <p><b>R 自适应</b>: MT1 各方向 stdDev → 各方向独立 R 矩阵；位置按距离/标签数放大，
+ * 航向 Rθ 另设硬上限 0.02 rad²，避免 std 偏大时把 Kθ 压到 ~2%（θ 通道失效）。
  *
  * <p><b>视觉门控</b>: 仅当 {@link MT1Localizer#isValid()} 与 {@link MT1Localizer#isHiveEstimated()}
- * 同时为 true 时才进入 R 自适应与马氏距离门控。后者为 false 说明该帧 HIVE 倾角无解或被拒
+ * 同时为 true 时才进入 R 自适应与门控。后者为 false 说明该帧 HIVE 倾角无解或被拒
  * (无标签 / 无解 / 取根超 CellUpAngle / 姿态交叉校验不通过 / 枢轴高度未标定),
  * 此时 {@code MT1Localizer#getPose()} 回退为未经修正的受污染位姿, 必须整帧丢弃。
+ *
+ * <p><b>双重门控</b>:
+ * <ol>
+ *   <li>马氏距离门控 ({@link EKF#gateVision})：与 P 相关、能拒绝离群；但 P 很小时有效门限极紧，
+ *       可能自锁。</li>
+ *   <li>绝对新息门控 + 连续帧确认：与 P 无关的物理界限，连续 {@code REACQUIRE_CONFIRM_FRAMES}
+ *       帧都在范围内时绕过马氏门控接受。界限分两档——正常连续融合用严格档
+ *       {@code REACQUIRE_MAX_*}；长时间无视觉后的重捕获窗口（{@code reacquirePending}）用宽档
+ *       {@code REACQUIRE_WIDE_*}，兼顾“瞄准期不乱跳”与“漂移后能解锁”。</li>
+ * </ol>
+ *
+ * <p><b>防单帧硬拽</b>: 更新时 R 取 {@code max(R_est, P)} 使 K≤0.5（{@code capGainR}），
+ * 且 EKF 内部对 θ 新息钳制 ±30°；两者叠加单帧航向修正 ≤15°，多次更新仍可累计修正任意大误差。
+ *
+ * <p><b>Q 解耦</b>: 位置 {@code qBase} 与航向 {@code qBaseTheta} 独立，航向不确定性增长显著慢于位置。
+ *
+ * <p><b>重捕获 R 斜坡</b>: 长时间无视觉后恢复时，位置 R 在前 {@code REACQUIRE_RAMP_SEC} 秒内
+ * 从 {@code REACQUIRE_R_SCALE} 倍线性回落（仅作用于 x/y，不作用于 θ），把“硬拽”变为“滑动”。
  */
-
-//todo：向 RobotPosition 透传 MT1Localizer 的 hive 倾角/状态观测（拒绝无效视觉更新已实现）
 @Config
 public class AdaptiveEKFLocalizer implements Localizer {
 
@@ -88,53 +105,100 @@ public class AdaptiveEKFLocalizer implements Localizer {
     /** 是否已采样首帧角速度 (防止首帧 (rate - 0) / dt 误触发 Q 提升) */
     private boolean ratesInitialized = false;
 
-    /** Q 基值 (in²/s) */
-    public static double qBase = 0.002;
+    /** Q 基值 (in²/s) — x/y 共用 */
+    public static double qBase = 0.005;
+    /** θ 方向 Q 基值 (rad²/s)，与 x/y 解耦：航向不确定性增长应显著慢于位置 */
+    public static double qBaseTheta = 0.0035;
     /** Q 倍增因子 (运行时状态, 每实例独立; 不可为 static, 否则多实例互相污染) */
     private double qBoostX = 1.0;
     private double qBoostY = 1.0;
     private double qBoostTheta = 1.0;
 
     // ---- D2: 角加速度阈值 (冲击检测) ----
-    public static double ANGULAR_ACCEL_THRESHOLD = 5.0;  // rad/s² (pitch/roll 角加速度阈值)
-    public static double JERK_THRESHOLD = 2.0;           // rad/s² (yaw 角速度 jerk 阈值)
+    public static double ANGULAR_ACCEL_THRESHOLD = 1.75;  // rad/s² (pitch/roll 角加速度阈值)
+    public static double JERK_THRESHOLD = 0.9;            // rad/s² (yaw 角速度 jerk 阈值)
 
     // ---- D3: 角速度阈值 (坡度变化检测) ----
     public static double ANGULAR_VEL_THRESHOLD = 1.0;    // rad/s (pitch/roll 角速度阈值，坡度变化)
     public static double VEL_BOOST_MAX = 10.0;            // 角速度最大 Q 倍增因子 (坡度变化，较高)
     public static double ACCEL_BOOST_MAX = 4.0;         // 角加速度最大 Q 倍增因子 (冲击，较低)
 
-    public static double Q_BOOST_MAX = 10.0;
-    public static double Q_DECAY = 0.85;
+    public static double Q_BOOST_MAX = 5.5;
+    public static double Q_DECAY = 0.94;
 
     // ---- R 自适应: MT1 stdDev ----
     /** 单位转换: 1 m = 39.3701 in */
     public static double M_TO_INCH = 39.37007874;
 
-    /** stdDev 阈值 (英寸) — 对应原 0.05m / 0.15m */
-    public static double STD_LOW_INCH = 2.0;
-    public static double STD_HIGH_INCH = 6.0;
+    /** stdDev 阈值 (英寸) */
+    public static double STD_LOW_INCH = 3.0;
+    public static double STD_HIGH_INCH = 8.0;
 
-    /** stdDev 阈值 (弧度) — 角度分量专用，对应 ≈2° / ≈10° */
-    public static double STD_LOW_ANGLE = 0.05;   // rad (≈2°)
-    public static double STD_HIGH_ANGLE = 0.175;  // rad (≈10°)
+    /** stdDev 阈值 (弧度) — 角度分量专用，对应 ≈4.6° / ≈14.3° */
+    public static double STD_LOW_ANGLE = 0.08;   // rad (≈4.6°)
+    public static double STD_HIGH_ANGLE = 0.25;  // rad (≈14.3°)
 
-    public static double R_MAX_SCALE = 20.0;
+    public static double R_MAX_SCALE = 8.0;
 
     // ---- 视觉距离 / 标签缩放与门控 (9/2 改进) ----
     /** 参考距离 (米)，超过该距离视觉位置 R 随距离二次放大 */
-    public static double DIST_REF_M = 1.0;
-    /** 参考标签数，标签数低于该值视觉位置 R 放大 */
-    public static double TAG_REF = 2.0;
-    /** 标签数过少时 R 的最大放大倍数 */
+    public static double DIST_REF_M = 2.35;
+    /** 参考标签数：tagFactor 以 TAG_REF/标签数 为基准（3 → 3 标签×1） */
+    public static double TAG_REF = 3.0;
+    /** 标签数缩放的下限保护：多标签时 tagFactor 不低于该值（4 标签起×0.75 封底） */
+    public static double TAG_FLOOR = 0.75;
+    /** 标签数过少时 R 的最大放大倍数（0 标签 → ×4） */
     public static double TAG_SCALE_MAX = 4.0;
     /** 马氏距离门控阈值 (无量纲) */
-    public static double GATE_THRESHOLD = 4.0;
+    public static double GATE_THRESHOLD = 7.0;
+
+    // ---- 绝对新息 bypass 的质量门槛：低质量帧不允许绕过马氏门控 ----
+    /** bypass 要求的最少标签数 */
+    public static int BYPASS_MIN_TAGS = 3;
+    /** bypass 要求的最大 ambiguity (米) */
+    public static double BYPASS_MAX_AMBIGUITY = 0.08;
+
+    // ---- 重捕获 R 斜坡 (长时间无视觉后恢复时，避免单帧硬拽) ----
+    /** 无有效视觉 ≥ 该时长 (秒) 后恢复，视为"重捕获"，启动 R 斜坡 */
+    public static double REACQUIRE_GAP_SEC = 1.0;
+    /** 重捕获 R 斜坡从起始倍数回落到 1 所需的时长 (秒)，与视觉帧率解耦 */
+    public static double REACQUIRE_RAMP_SEC = 0.5;
+    /** 重捕获 R 斜坡起始放大倍数 (首次成功应用后按时间线性回落到 1) */
+    public static double REACQUIRE_R_SCALE = 1.5;
+
+    // ---- 绝对新息门控 (与 P 无关的物理界限, 破解"P 小导致马氏门控自锁") ----
+    /** 位置各轴最大允许新息 (英寸)，严格档：正常连续融合期间使用 */
+    public static double REACQUIRE_MAX_XY_IN = 15.0;
+    /** 航向最大允许新息 (弧度)，严格档，默认 25° */
+    public static double REACQUIRE_MAX_THETA_RAD = Math.toRadians(25.0);
+    /**
+     * 重捕获窗口内的宽界限：仅在长时间无视觉后恢复（reacquirePending 为 true）期间启用，
+     * 用于解锁旋转漂移（实测漂移幅值 57~62°、位置 16~18 in）。
+     * 正常连续融合期间一律使用严格档（见 REACQUIRE_MAX_*）。
+     */
+    public static double REACQUIRE_WIDE_XY_IN = 30.0;
+    public static double REACQUIRE_WIDE_THETA_RAD = Math.toRadians(90.0);
+    /** 连续处于绝对界限内的确认帧数 (单帧大噪声不许进) */
+    public static int REACQUIRE_CONFIRM_FRAMES = 3;
 
     /** R 基值缓存 (调试展示, 每实例独立) */
     private double rBase = 0.01;
     /** 最近一帧马氏门控是否通过 (调试展示): false 表示视觉被门控拒绝, EKF 未更新 */
     private boolean lastGatePassed = false;
+
+    // ---- 重捕获 R 斜坡运行时状态 ----
+    /** 上次「成功应用视觉更新」的时刻 (秒)；NaN = 从未 (构造/重置后) */
+    private double lastVisionTime = Double.NaN;
+    /** 已检测到长盲区、尚待首次成功应用 (此间保持最大放大，门控拒绝不消耗斜坡) */
+    private boolean reacquirePending = false;
+    /** 斜坡计时起点 (秒)：首次成功应用时设定；NaN = 尚未开始或已结束 */
+    private double reacquireStartTime = Double.NaN;
+    /** 本帧重捕获 R 放大倍数 (1 = 不放大) */
+    private double reacquireScale = 1.0;
+    /** 连续处于绝对新息界限内的帧数 (达到 REACQUIRE_CONFIRM_FRAMES 才允许绕过马氏门控) */
+    private int reacquireCandidateCount = 0;
+    /** 最近一帧是否通过绝对新息门控绕过了马氏门控 (调试展示) */
+    private boolean lastBypassAccepted = false;
 
     // ==================== 构造 ====================
 
@@ -254,16 +318,57 @@ public class AdaptiveEKFLocalizer implements Localizer {
         // isEkfUpdateRejected() 为 true 表示扫到了 HIVE 估算侧的对侧 TAG (两平面混合, 位姿会跳变):
         // 同样跳过融合, 但 MT1 的 hive 倾角/状态观测仍正常向上透传。
         lastGatePassed = false;
+        lastBypassAccepted = false;
         if (mt1.isValid() && mt1.isHiveEstimated() && !mt1.isEkfUpdateRejected()) {
+            // 重捕获 R 斜坡：距上次「成功应用视觉更新」超过 REACQUIRE_GAP_SEC 时触发。
+            // 启动/复位后 lastVisionTime = NaN：视为“无历史”，不进入重捕获窗口（走严格档），
+            // 避免把操作手摆放位姿的首段视觉误当成漂移而放宽界限；之后的长期盲区照常触发宽档。
+            double visionGap = Double.isNaN(lastVisionTime)
+                    ? Double.POSITIVE_INFINITY : (now - lastVisionTime);
+            if (!Double.isNaN(lastVisionTime) && visionGap >= REACQUIRE_GAP_SEC) {
+                reacquirePending = true;
+                reacquireStartTime = Double.NaN;
+            }
+            if (reacquirePending) {
+                reacquireScale = REACQUIRE_R_SCALE;          // 尚未成功应用：保持最大
+            } else if (!Double.isNaN(reacquireStartTime)) {
+                double t = Math.min(1.0, (now - reacquireStartTime) / REACQUIRE_RAMP_SEC);
+                reacquireScale = 1.0 + (REACQUIRE_R_SCALE - 1.0) * (1.0 - t);
+            } else {
+                reacquireScale = 1.0;
+            }
+
             ekf.setR(adaptR());
             Pose2d visionPose = mt1.getPose();              // (英寸, 英寸, 弧度)
+
+            // 绝对新息门控：与 P 无关的物理界限 + 连续帧确认，破解"P 小导致马氏门控自锁"
+            double[] ekfPose = ekf.getPose();
+            double innovX = visionPose.position.x - ekfPose[0];
+            double innovY = visionPose.position.y - ekfPose[1];
+            double innovTheta = Math.atan2(
+                    Math.sin(visionPose.heading.toDouble() - ekfPose[2]),
+                    Math.cos(visionPose.heading.toDouble() - ekfPose[2]));
+            // 两档界限：重捕获窗口内用宽档解锁漂移，正常连续融合期间用严格档拒绝离群
+            double maxXY = reacquirePending ? REACQUIRE_WIDE_XY_IN : REACQUIRE_MAX_XY_IN;
+            double maxTh = reacquirePending ? REACQUIRE_WIDE_THETA_RAD : REACQUIRE_MAX_THETA_RAD;
+            boolean withinAbs = Math.abs(innovX) < maxXY
+                    && Math.abs(innovY) < maxXY
+                    && Math.abs(innovTheta) < maxTh;
+            reacquireCandidateCount = withinAbs ? reacquireCandidateCount + 1 : 0;
+            boolean reacquireBypass = reacquireCandidateCount >= REACQUIRE_CONFIRM_FRAMES
+                    && mt1.getTagCount() >= BYPASS_MIN_TAGS
+                    && mt1.getAmbiguity() <= BYPASS_MAX_AMBIGUITY;
+
             lastGatePassed = ekf.gateVision(
                     visionPose.position.x,
                     visionPose.position.y,
                     visionPose.heading.toDouble(),
                     GATE_THRESHOLD
             );
-            if (lastGatePassed) {
+            lastBypassAccepted = !lastGatePassed && reacquireBypass;
+            if (lastGatePassed || reacquireBypass) {
+                // R_eff = max(R_est, P) → K = P/(P+R_eff) ≤ 0.5，硬性封住单帧硬拽
+                ekf.setR(capGainR());
                 ekf.update(
                         visionPose.position.x,                  // 英寸
                         visionPose.position.y,                  // 英寸
@@ -271,7 +376,23 @@ public class AdaptiveEKFLocalizer implements Localizer {
                         // 回滚重放需与 predict 快照同基准 (System.nanoTime()); 未启用时沿用 Limelight 硬件时间戳
                         ekf.isReplayEnabled() ? mt1.getTimestampNanoBase() : mt1.getTimestamp()
                 );
+                // 仅"成功应用"才刷新：盲区时长按"未应用视觉"累计，重捕获斜坡据此触发
+                lastVisionTime = now;
+                if (reacquirePending) {
+                    // 首次成功应用：斜坡从现在开始计时
+                    reacquirePending = false;
+                    reacquireStartTime = now;
+                }
             }
+            // 斜坡回落完成即清除
+            if (!Double.isNaN(reacquireStartTime)
+                    && now - reacquireStartTime >= REACQUIRE_RAMP_SEC) {
+                reacquireStartTime = Double.NaN;
+                reacquireScale = 1.0;
+            }
+        } else {
+            // 视觉不可用/被 guard 拒绝：不算"连续确认帧"，避免跨盲区把计数续上
+            reacquireCandidateCount = 0;
         }
 
         return lastVel;
@@ -368,11 +489,11 @@ public class AdaptiveEKFLocalizer implements Localizer {
             }
         }
 
-        // 构建 3x3 对角 Q 矩阵
+        // 构建 3x3 对角 Q 矩阵 (θ 使用独立基值 qBaseTheta，与 x/y 解耦)
         SimpleMatrix Q = new SimpleMatrix(3, 3);
         Q.set(0, 0, qBase * qBoostX);
         Q.set(1, 1, qBase * qBoostY);
-        Q.set(2, 2, qBase * qBoostTheta);
+        Q.set(2, 2, qBaseTheta * qBoostTheta);
         return Q;
     }
 
@@ -400,8 +521,19 @@ public class AdaptiveEKFLocalizer implements Localizer {
         // 位置: stdDev 从米 → 英寸，与 EKF 状态单位一致
         double rX = mapStdToR(stdDevs[0] * M_TO_INCH) * distF * tagF;
         double rY = mapStdToR(stdDevs[1] * M_TO_INCH) * distF * tagF;
-        // 角度: yaw 从度 → 弧度，使用角度专用阈值
-        double rTheta = mapStdToRAngle(Math.toRadians(stdDevs[5]));
+        // 角度: yaw 从度 → 弧度，使用角度专用阈值；硬上限 0.02 rad²，
+        // 使正常场景 Kθ 回到 0.2~0.35（30° 误差 0.4~0.8 s 收敛），仍远离 Kθ≈0.04 的死亡区
+        double rTheta = Math.min(mapStdToRAngle(Math.toRadians(stdDevs[5])), 0.02);
+
+        // 视觉高模糊帧降权：MegaTag 帧级双解翻转（ambiguity 大）时放大位置 R
+        if (mt1.getAmbiguity() > 0.10) {
+            rX *= 4.0;
+            rY *= 4.0;
+        }
+
+        // 重捕获斜坡：仅放大位置（x/y）；θ 不乘斜坡，避免把本已较大的 Rθ 再压死 Kθ
+        rX *= reacquireScale;
+        rY *= reacquireScale;
 
         // 缓存 rBase 供调试展示
         rBase = rTheta;
@@ -487,14 +619,13 @@ public class AdaptiveEKFLocalizer implements Localizer {
      */
     private double computeTagFactor() {
         int tags = mt1.getTagCount();
-        if (tags >= TAG_REF) {
-            return 1.0;
-        }
         if (tags <= 0) {
-            return TAG_SCALE_MAX;
+            return TAG_SCALE_MAX;   // 无标签：最大放大（正常路径不会走到，guard 已要求有效视觉）
         }
+        // tagFactor = TAG_REF / tags，并限制在 [TAG_FLOOR, TAG_SCALE_MAX]
+        // 3 标签×1、2 标签×1.5、1 标签×3、4 标签起×0.75 封底
         double ratio = TAG_REF / tags;
-        return Math.min(TAG_SCALE_MAX, ratio);
+        return Math.max(TAG_FLOOR, Math.min(TAG_SCALE_MAX, ratio));
     }
 
     // ==================== Localizer 接口 ====================
@@ -512,6 +643,12 @@ public class AdaptiveEKFLocalizer implements Localizer {
         lastRollRate = 0;
         lastYawRate = 0;
         ratesInitialized = false;
+        lastVisionTime = Double.NaN;
+        reacquirePending = false;
+        reacquireStartTime = Double.NaN;
+        reacquireScale = 1.0;
+        reacquireCandidateCount = 0;
+        lastBypassAccepted = false;
     }
 
     // ==================== 输出 ====================
@@ -555,6 +692,26 @@ public class AdaptiveEKFLocalizer implements Localizer {
      */
     public boolean isLastGatePassed() { return lastGatePassed; }
 
+    /** @return 本帧重捕获 R 放大倍数 (1 = 未处于重捕获斜坡) */
+    public double getReacquireScale() { return reacquireScale; }
+
+    /** @return 最近一帧是否通过绝对新息门控绕过了马氏门控 (调试展示) */
+    public boolean isLastBypassAccepted() { return lastBypassAccepted; }
+
+    /**
+     * 用于更新的 R：逐轴取自适应 R 与当前 P 的较大值，使 K = P/(P+R) ≤ 0.5，
+     * 硬性限制单帧最大修正比例（防止长时间盲区/重置后单帧硬拽）。
+     */
+    private SimpleMatrix capGainR() {
+        double[] r = ekf.getRDiag();
+        double[] p = ekf.getCovarianceDiag();
+        SimpleMatrix R = new SimpleMatrix(3, 3);
+        R.set(0, 0, Math.max(r[0], p[0]));
+        R.set(1, 1, Math.max(r[1], p[1]));
+        R.set(2, 2, Math.max(r[2], p[2]));
+        return R;
+    }
+
     // ==================== 重置 ====================
 
     /** 重置定位到指定位姿。 */
@@ -569,6 +726,12 @@ public class AdaptiveEKFLocalizer implements Localizer {
         lastRollRate = 0;
         lastYawRate = 0;
         ratesInitialized = false;
+        lastVisionTime = Double.NaN;
+        reacquirePending = false;
+        reacquireStartTime = Double.NaN;
+        reacquireScale = 1.0;
+        reacquireCandidateCount = 0;
+        lastBypassAccepted = false;
     }
 
     // ==================== 内部工具 ====================

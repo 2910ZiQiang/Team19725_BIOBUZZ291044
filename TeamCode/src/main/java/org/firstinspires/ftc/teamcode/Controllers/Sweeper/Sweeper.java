@@ -54,7 +54,7 @@ public class Sweeper {
     /** 反向吐球功率 [-1,1]（负值即反转） */
     public static double OutputPower = -0.7;
 
-    /** 球道容量：球道计数（RobotPosition.getBallCount()）达到该值时自动停止吸球 */
+    /** 球道容量（仅用于遥测显示；吸球不再按此自动停止，防超持已解除） */
     public static int BallMax = 4;
 
     /** 本帧目标功率 [-1,1] */
@@ -62,7 +62,7 @@ public class Sweeper {
     /** 上一帧实际下发的功率，供遥测复用 */
     private double lastTargetPower = 0;
 
-    /** 本帧目标是否为"吸球"（仅吸球受球道满容量保护，供料与吐球不受限） */
+    /** 本帧目标是否为"吸球"（用于球道计数方向判定） */
     private boolean eatCommand = false;
 
     /** 本帧目标是否为"供球"（向炮台送球，计数方向按出球处理） */
@@ -180,12 +180,6 @@ public class Sweeper {
     }
 
     public void update() {
-        // 球道保护：只在"吸球"（setEat）且球道已满时强制停吸。
-        // 供料（setGiveBall）与反向吐球（setOutput）不受限，
-        // 否则满球后会既吐不出球、也供不上料，形成互锁
-        if (isBallLaneFull() && eatCommand) {
-            targetPower = 0;
-        }
         // 恒定功率：把目标功率直接下发给电机
         motor.setPower(targetPower);
         lastTargetPower = targetPower;
@@ -204,15 +198,6 @@ public class Sweeper {
     }
 
     /**
-     * 球道是否已达到容量（依据 RobotPosition 透传的球道计数）。
-     * 未初始化 RobotPosition 时返回 false，即不做球道保护。
-     */
-    private boolean isBallLaneFull() {
-        RobotPosition rp = RobotPosition.getInstanceOrNull();
-        return rp != null && rp.getBallCount() >= BallMax;
-    }
-
-    /**
      * 把本帧实际下发的电机指令折算成球道计数方向并写入 RobotPosition。
      *
      * <p>判定只用"真正下发"的指令，不看操作手按键：
@@ -220,7 +205,7 @@ public class Sweeper {
      * 正向功率 + 供球 = {@link BallCounter#MODE_OUTPUT}（球被推向炮台、离开球道，同样按出球 -1，
      * 否则发射期间计数永远不动，只能靠扳机下降沿一次性清零）；
      * 正向功率 + 吸球 = {@link BallCounter#MODE_INTAKE}（进球 +1）；
-     * 停转 / 满球停吸 = {@link BallCounter#MODE_IDLE}（不改变方向，出球锁存逐帧衰减）。
+     * 停转 = {@link BallCounter#MODE_IDLE}（不改变方向，出球锁存逐帧衰减）。
      *
      * <p>满球停吸时功率已归零，因此上报 IDLE 而不是 INTAKE，与实际硬件状态一致。
      * 未初始化 RobotPosition 时静默跳过。

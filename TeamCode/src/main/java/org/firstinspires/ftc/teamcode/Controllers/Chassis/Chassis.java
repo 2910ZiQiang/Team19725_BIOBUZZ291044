@@ -245,6 +245,10 @@ public class Chassis {
         double error = Math.atan2(
                 Math.sin(desiredHeading - robotPosition.getTheta()),
                 Math.cos(desiredHeading - robotPosition.getTheta()));
+        // 2° 死区：融合估计的小幅摆动不再传给底盘，避免瞄准期底盘来回抖
+        if (Math.abs(error) < Math.toRadians(2.0)) {
+            return 0;
+        }
         double omega = aimKp * error;
         return Math.max(-aimMaxOmega, Math.min(aimMaxOmega, omega));
     }

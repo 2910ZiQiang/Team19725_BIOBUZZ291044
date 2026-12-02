@@ -7,12 +7,14 @@ import com.acmerobotics.dashboard.telemetry.TelemetryPacket;
 import com.acmerobotics.roadrunner.Pose2d;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.teamcode.Parameter.HypParams;
 import org.firstinspires.ftc.teamcode.Parameter.TeamColor;
 import org.firstinspires.ftc.teamcode.Processors.RobotPosition.RobotPosition;
 import org.firstinspires.ftc.teamcode.Processors.FusionLocalizer.AdaptiveEKFLocalizer;
 import org.firstinspires.ftc.teamcode.Processors.VisionLocalizer.MT1Localizer;
+import org.firstinspires.ftc.teamcode.OpModes.Tuning.TuningLogger;
 import org.firstinspires.ftc.teamcode.RoadRunner.Drawing;
 import org.firstinspires.ftc.teamcode.utility.ActionRunner;
 
@@ -48,6 +50,18 @@ public class ChassisTesterRed extends LinearOpMode {
     public static int CALIB_DURATION_MS = 2000;
     /** Dashboard 轨迹最多保留的点数，Dashboard 可调 */
     public static int MAX_TRAIL_POINTS = 500;
+
+    /** 每帧 CSV 日志列（Pinpoint + 视觉 + EKF 指标），列序与 logRowValues 严格一致 */
+    private static final String LOG_HEADER =
+            "t,odom_x,odom_y,odom_theta,vx,vy,omega,"
+                    + "vision_x,vision_y,vision_theta,mt1_valid,hive_est,ekf_reject,mt1_usable,"
+                    + "tag_count,hive_state,hive_angle_deg,pitch_err_deg,ambiguity,"
+                    + "fused_x,fused_y,fused_theta,"
+                    + "P_x,P_y,P_theta,R_x,R_y,R_theta,Q_x,Q_y,Q_theta,K_x,K_theta,"
+                    + "gate_pass,bypass,reacq_scale";
+
+    private final TuningLogger logger = new TuningLogger();
+    private final ElapsedTime logTimer = new ElapsedTime();
 
     private Chassis chassis;
     private ActionRunner actionRunner;
@@ -88,6 +102,11 @@ public class ChassisTesterRed extends LinearOpMode {
             idle();
         }
 
+        // ==== CSV 日志：每帧记录 Pinpoint / 视觉 / EKF 指标 ====
+        logTimer.reset();
+        logger.start(hardwareMap.appContext, "chassis_ekf", LOG_HEADER);
+        logger.log("# ChassisTesterRed: per-frame pinpoint / vision / EKF diagnostics");
+
         // ==== 2. 手柄操作 + 实时可视化 ====
         while (opModeIsActive()) {
             // 定位更新：Pinpoint 预测 + MT1 视觉更新 (自适应 Q/R + 马氏门控) + HIVE 状态跟踪
@@ -122,13 +141,17 @@ public class ChassisTesterRed extends LinearOpMode {
             telemetry.addData("Team", "RED");
             telemetry.addData("useNoHeadMode", chassis.getUseNoHeadMode());
             telemetry.addData("Pose", formatPose(pose));
-            telemetry.addData("Vx (in/s)", "%.2f", RobotPosition.getInstance().getVx());
-            telemetry.addData("Vy (in/s)", "%.2f", RobotPosition.getInstance().getVy());
-            telemetry.addData("Omega (deg/s)", "%.2f", Math.toDegrees(RobotPosition.getInstance().getOmega()));
+            double vx = RobotPosition.getInstance().getVx();
+            double vy = RobotPosition.getInstance().getVy();
+            double omega = RobotPosition.getInstance().getOmega();
+            Pose2d odomPose = fusion.getOdom().getPose();
+            telemetry.addData("Vx (in/s)", "%.2f", vx);
+            telemetry.addData("Vy (in/s)", "%.2f", vy);
+            telemetry.addData("Omega (deg/s)", "%.2f", Math.toDegrees(omega));
             // 纯里程计位姿（未经 EKF/视觉融合）：用于区分「Pinpoint 自身绕圈」与「速度融合链路绕圈」
-            telemetry.addData("Pinpoint pose",
-                    formatPose(RobotPosition.getInstance().getFusionLocalizer().getOdom().getPose()));
+            telemetry.addData("Pinpoint pose", formatPose(odomPose));
             telemetry.addData("MT1 usable", mt1Usable);
+            telemetry.addData("Log CSV", logger.getPath());
 
             // ---- 实时视觉定位（与 AimModelCalibrationTuner 同口径）----
             if (mt1Usable) {
@@ -156,7 +179,37 @@ public class ChassisTesterRed extends LinearOpMode {
             telemetry.addData("EKF R diag (in²,in²,rad²)", "%.4f / %.4f / %.5f", rDiag[0], rDiag[1], rDiag[2]);
             telemetry.addData("EKF Q diag", "%.1e / %.1e / %.1e", qDiag[0], qDiag[1], qDiag[2]);
             telemetry.addData("EKF K est (x,θ)", "%.4f / %.4f", kx, kTheta);
-            telemetry.addData("Mahalanobis gate", fusion.isLastGatePassed() ? "PASS" : "REJECT");
+            String gateStatus = fusion.isLastGatePassed() ? "PASS"
+                    : (fusion.isLastBypassAccepted() ? "REJECT->BYPASS" : "REJECT");
+            telemetry.addData("Mahalanobis gate", gateStatus);
+            telemetry.addData("Reacquire R scale", "%.2f", fusion.getReacquireScale());
+
+            // ---- CSV：每帧 Pinpoint / 视觉 / EKF 指标（列序见 LOG_HEADER）----
+            logger.logRowValues(
+                    logTimer.seconds(),
+                    odomPose.position.x, odomPose.position.y, odomPose.heading.toDouble(),
+                    vx, vy, omega,
+                    mt1Usable ? mt1Pose.position.x : Double.NaN,
+                    mt1Usable ? mt1Pose.position.y : Double.NaN,
+                    mt1Usable ? mt1Pose.heading.toDouble() : Double.NaN,
+                    mt1.isValid() ? 1 : 0,
+                    mt1.isHiveEstimated() ? 1 : 0,
+                    mt1.isEkfUpdateRejected() ? 1 : 0,
+                    mt1Usable ? 1 : 0,
+                    mt1.getTagCount(),
+                    mt1.getHiveState() != null ? mt1.getHiveState().ordinal() : -1,
+                    Math.toDegrees(mt1.getHiveAngle()),
+                    mt1.getHivePitchCheckErrDeg(),
+                    mt1.getAmbiguity(),
+                    pose.position.x, pose.position.y, pose.heading.toDouble(),
+                    pDiag[0], pDiag[1], pDiag[2],
+                    rDiag[0], rDiag[1], rDiag[2],
+                    qDiag[0], qDiag[1], qDiag[2],
+                    kx, kTheta,
+                    fusion.isLastGatePassed() ? 1 : 0,
+                    fusion.isLastBypassAccepted() ? 1 : 0,
+                    fusion.getReacquireScale()
+            );
 
             // ---- 遥测：RobotPosition 的 HIVE 状态跟踪 ----
             telemetry.addLine("--- HIVE (RobotPosition) ---");
@@ -211,6 +264,7 @@ public class ChassisTesterRed extends LinearOpMode {
 
         chassis.stop();
         chassis.update(0, 0, 0);
+        logger.close();
     }
 
     // ==================== 视觉校准 ====================

@@ -499,10 +499,14 @@ else:  t = (std - LOW) / (HIGH - LOW)
 位置方向的 R 还会额外乘以两个缩放因子，以应对远离 AprilTag / 标签过少时视觉误差急剧放大的现象（9/2 实验结论）：
 
 ```
-rX     = mapStdToR(stdX_inch)  × distFactor × tagFactor
-rY     = mapStdToR(stdY_inch)  × distFactor × tagFactor
-rTheta = mapStdToRAngle(stdYaw_rad)      # 角度不乘距离/标签因子
+rX     = mapStdToR(stdX_inch)  × distFactor × tagFactor × reacquireScale(仅重捕获窗口) × ambiguityRank
+rY     = mapStdToR(stdY_inch)  × distFactor × tagFactor × reacquireScale(仅重捕获窗口) × ambiguityRank
+rTheta = min(mapStdToRAngle(stdYaw_rad), 0.02)   # 不乘距离/标签/斜坡因子，硬上限 0.02 rad²
 ```
+
+- **`ambiguityRank`**：`mt1.getAmbiguity() > 0.10 m` 时位置 R ×4，压低高模糊（MegaTag 双解翻转）帧的权重。
+- **Rθ 硬上限 0.02 rad²**：yaw std 偏大时 `mapStdToRAngle` 会线性放大，把 `Kθ=P/(P+Rθ)` 压到 ~2%（θ 通道实际死亡）。封顶后 `Kθ` 维持 0.2~0.35。
+- **`reacquireScale` 只乘 x/y**：θ 的 R 本身已较大，若再乘斜坡会把 `Kθ` 二次压死。
 
 各缩放因子定义：
 
@@ -513,17 +517,18 @@ rTheta = mapStdToRAngle(stdYaw_rad)      # 角度不乘距离/标签因子
 
 ### 5.4 参数调优指南
 
-| 参数 | 推荐值 | 含义 |
+| 参数 | 当前值 | 含义 |
 |---|---|---|
-| `STD_LOW_INCH` | 2.0 in (≈0.05m) | 位置：低于此值完全信任视觉（R=0.01） |
-| `STD_HIGH_INCH` | 6.0 in (≈0.15m) | 位置：线性放大区间上边界（超出后继续线性放大） |
-| `STD_LOW_ANGLE` | 0.035 rad (≈2°) | 角度：低于此值完全信任视觉 |
-| `STD_HIGH_ANGLE` | 0.175 rad (≈10°) | 角度：线性放大区间上边界 |
-| `R_MAX_SCALE` | 20.0 | std→R 线性映射斜率（**不再截断上界**） |
-| `DIST_REF_M` | 1.0 m | 距离缩放参考距离（超出后二次放大） |
-| `TAG_REF` | 2.0 | 标签数缩放参考标签数 |
-| `TAG_SCALE_MAX` | 4.0 | 标签过少时 R 的最大放大倍数 |
-| `GATE_THRESHOLD` | 4.0 | 马氏距离门控阈值（无量纲，越大越宽松） |
+| `STD_LOW_INCH` | 3.0 in | 位置：低于此值完全信任视觉（R=0.01） |
+| `STD_HIGH_INCH` | 8.0 in | 位置：线性放大区间上边界（超出后继续线性放大） |
+| `STD_LOW_ANGLE` | 0.08 rad (≈4.6°) | 角度：低于此值完全信任视觉 |
+| `STD_HIGH_ANGLE` | 0.25 rad (≈14°) | 角度：线性放大区间上边界 |
+| `R_MAX_SCALE` | 8.0 | std→R 线性映射斜率（**不再截断上界**） |
+| `DIST_REF_M` | 2.35 m | 距离缩放参考距离（超出后二次放大） |
+| `TAG_REF` | 3.0 | 标签数缩放参考值（3 标签×1） |
+| `TAG_FLOOR` | 0.75 | tagFactor 下限（4 标签起×0.75 封底） |
+| `TAG_SCALE_MAX` | 4.0 | 0 标签时 R 的最大放大倍数 |
+| `GATE_THRESHOLD` | 7.0 | 马氏距离门控阈值（无量纲，越大越宽松） |
 
 ### 5.5 马氏距离门控 (离群点拒绝)
 
@@ -539,6 +544,29 @@ else                      :  拒绝 (该帧视觉作废)
 - 角度新息在计算前归一化到 `[-π, π]`。
 - 被拒绝的帧只跳过视觉更新，predict 照常进行，滤波器继续依赖里程计直到下一次可信观测。
 - 该门控逻辑封装在滤波器基类的 `gateVision()` 中，各定位器在 `update()` 视觉分支内先门控、通过后再 `update()`。
+
+### 5.5.1 两档绝对新息门控 (破解马氏门控自锁)
+
+马氏门控的有效门限 `√(GATE_THRESHOLD²·S)` 与 `P` 绑定：`P` 很小时门限可能窄到 1 in 级，一旦位姿已偏离视觉超过该值，之后每帧都被拒绝 → 自锁，EKF 永远不靠近视觉。
+
+为此叠加一层与 `P` 无关的**绝对新息门控**：连续 `REACQUIRE_CONFIRM_FRAMES`（默认 3）帧新息都落在物理界限内时，即使马氏门控拒绝也接受（bypass）。bypass 另要求帧质量：`tagCount ≥ BYPASS_MIN_TAGS(3)` 且 `ambiguity ≤ BYPASS_MAX_AMBIGUITY(0.08 m)`，低质量帧不允许绕过，只能走正常马氏门控（其 R 已按标签数/歧义放大）。界限分两档：
+
+| 档 | 触发条件 | 位置 | 航向 | 用途 |
+|---|---|---|---|---|
+| 严格档 `REACQUIRE_MAX_*` | `reacquirePending == false`（正常连续融合） | 15 in | 25° | 瞄准期拒绝 30~66° 的延迟/噪声帧，保持稳定 |
+| 宽档 `REACQUIRE_WIDE_*` | `reacquirePending == true`（≥1 s 无成功更新后的重捕获窗口） | 30 in | 90° | 解锁旋转漂移（实测 57~62°、16~18 in） |
+
+`reacquirePending` 由“距上次成功应用视觉 ≥ `REACQUIRE_GAP_SEC`”设置，恰好标识“需要解锁”的时刻。放行风险由两道闸兜底：3 帧连续确认 + EKF 内部 θ 新息钳制 ±30°，再叠加 `K≤0.5`，单帧航向修正 ≤15°。
+
+### 5.5.2 增益封顶与 θ 新息钳制
+
+- **`capGainR`**：更新时 R 取逐轴 `max(R_est, P)`，使 `K = P/(P+R) ≤ 0.5`；长时间盲区/重置后 `P` 可能远大于 `R_est`，此封顶保证任何一帧最多修正一半，避免“单帧硬拽”。
+- **θ 新息钳制**（`EKF.applyVisionUpdate`）：角度新息归一化后再钳制到 ±30°；钳制的是新息而非状态，多次更新可累计修正任意大误差（如 60° 分几帧修完）。
+- **按轴独立门控**（`EKF.AXIS_GATE_XY=10`、`AXIS_GATE_THETA=5`）：某轴归一化新息 `|y_i|/√S_ii` 超该轴阈值时，仅把 K 的第 i 行清零、其余轴照常更新——位置轴的离群噪声不再否决航向(θ)修正，瞄准期间航向每帧都被拉正。x/y 用较宽阈值（≈10·√S，典型 √S≈0.25 in 时约 2.5 in），容纳重捕获期真实大残差，同时挡住 ~8 in 的双解帧。
+
+### 5.5.3 重捕获 R 斜坡
+
+长时间无视觉（≥ `REACQUIRE_GAP_SEC`）后恢复时，前 `REACQUIRE_RAMP_SEC` 秒内位置 R 从 `REACQUIRE_R_SCALE` 倍线性回落到 1；**仅作用于 x/y，不作用于 θ**（θ 的 R 本就较大，再乘斜坡会把 Kθ 压死）。斜坡从“首次成功应用”开始计时，门控拒绝的帧不消耗。启动/复位后（`lastVisionTime` 为 NaN，无历史）首段不进入重捕获窗口，走严格档，避免把操作手摆放位姿的首段视觉误当成漂移。
 
 ---
 

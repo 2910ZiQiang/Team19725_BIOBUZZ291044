@@ -19,8 +19,9 @@ import org.firstinspires.ftc.teamcode.Processors.VisionLocalizer.MT1Localizer;
 import org.firstinspires.ftc.teamcode.RoadRunner.Drawing;
 import org.firstinspires.ftc.teamcode.RoadRunner.MecanumDrive;
 import org.firstinspires.ftc.teamcode.utility.DashboardFieldPublisher;
-import org.firstinspires.ftc.teamcode.utility.DriverStationTelemetry;
-import com.qualcomm.robotcore.eventloop.opmode.Config;
+//import org.firstinspires.ftc.teamcode.utility.DriverStationTelemetry;
+
+import com.acmerobotics.dashboard.config.Config;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -44,16 +45,24 @@ import java.util.List;
 @Config
 public abstract class AutoTestBase extends LinearOpMode {
 
-    /** 测试名（遥测与 Dashboard 显示） */
+    /**
+     * 测试名（遥测与 Dashboard 显示）
+     */
     protected abstract String testName();
 
-    /** true = 启用视觉融合 + AprilTag 即时校准 */
+    /**
+     * true = 启用视觉融合 + AprilTag 即时校准
+     */
     protected abstract boolean visionMode();
 
-    /** true = 蓝方半场（起始位姿与路径按 x 轴镜像） */
+    /**
+     * true = 蓝方半场（起始位姿与路径按 x 轴镜像）
+     */
     protected abstract boolean blueSide();
 
-    /** 构建本测试的轨迹（起点由基类按红/蓝给定） */
+    /**
+     * 构建本测试的轨迹（起点由基类按红/蓝给定）
+     */
     protected abstract Action buildRoute(MecanumDrive drive, Pose2d start, boolean blue);
 
     // ---------------- 运行时状态 ----------------
@@ -72,9 +81,11 @@ public abstract class AutoTestBase extends LinearOpMode {
 
     private static final PoseVelocity2d STOP = new PoseVelocity2d(new Vector2d(0, 0), 0);
 
-    /** 最近实际走过的轨迹点（给 Dashboard Field 灰色 polyline 用，上限 150 ≈ 3 s） */
+    /**
+     * 最近实际走过的轨迹点（给 Dashboard Field 灰色 polyline 用，上限 150 ≈ 3 s）
+     */
     private static final int TRAIL_MAX_FRAMES = 150;
-    private static final double MIN_SEG_INCH  = 0.2;
+    private static final double MIN_SEG_INCH = 0.2;
     private final List<Pose2d> trail = new ArrayList<>(TRAIL_MAX_FRAMES + 1);
     private Pose2d lastTrailPose = null;
 
@@ -181,7 +192,9 @@ public abstract class AutoTestBase extends LinearOpMode {
         drive.setDrivePowers(STOP);
     }
 
-    /** 初始化底盘：视觉组走融合定位，失败或纯路径组走 Pinpoint 内置里程计。 */
+    /**
+     * 初始化底盘：视觉组走融合定位，失败或纯路径组走 Pinpoint 内置里程计。
+     */
     private void initDrive(Pose2d start, boolean blue, boolean wantVision) {
         // 每次 init 都清空 Dashboard 轨迹历史，防止上一局（包括 Vision 组）的灰色 polyline 残留
         DashboardFieldPublisher.reset();
@@ -286,7 +299,9 @@ public abstract class AutoTestBase extends LinearOpMode {
         }
     }
 
-    /** 轨迹结束后保持遥测 1.2 s（不驱动），便于观察停稳过程与最终位姿。 */
+    /**
+     * 轨迹结束后保持遥测 1.2 s（不驱动），便于观察停稳过程与最终位姿。
+     */
     private void holdPositions() {
         drive.setDrivePowers(STOP);
         double t0 = timer.seconds();
@@ -297,7 +312,9 @@ public abstract class AutoTestBase extends LinearOpMode {
         }
     }
 
-    /** 把最近实际走过的轨迹（灰色 polyline）画到 Dashboard Field overlay 上。 */
+    /**
+     * 把最近实际走过的轨迹（灰色 polyline）画到 Dashboard Field overlay 上。
+     */
     private void drawActualTrail(Canvas c) {
         int n = trail.size();
         if (n < 2) {
@@ -315,7 +332,9 @@ public abstract class AutoTestBase extends LinearOpMode {
         c.strokePolyline(xs, ys);
     }
 
-    /** Driver Station 遥测（独立 MultipleTelemetry 链路，不影响 Dashboard Field）。 */
+    /**
+     * Driver Station 遥测（独立 MultipleTelemetry 链路，不影响 Dashboard Field）。
+     */
     private void showDriverStationTelemetry(double elapsed, boolean done) {
         Pose2d pose = drive.localizer.getPose();
         PoseVelocity2d v = drive.getLastVelocity();
@@ -338,7 +357,9 @@ public abstract class AutoTestBase extends LinearOpMode {
         telemetry.update();
     }
 
-    /** 角度归一化到 (-π, π]。 */
+    /**
+     * 角度归一化到 (-π, π]。
+     */
     private static double normalizeRad(double rad) {
         double r = rad % (2 * Math.PI);
         if (r > Math.PI) {
