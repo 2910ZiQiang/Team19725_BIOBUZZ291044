@@ -8,7 +8,7 @@ import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
-import org.firstinspires.ftc.teamcode.Auto.AutoFullFeatured.AutoActions.AdaptiveParkAction;
+import org.firstinspires.ftc.teamcode.Auto.AutoFullFeatured.AutoActions.ParkInZoneAction;
 import org.firstinspires.ftc.teamcode.Auto.AutoFullFeatured.AutoActions.AutoAimAction;
 import org.firstinspires.ftc.teamcode.Auto.AutoFullFeatured.AutoActions.EatAction;
 import org.firstinspires.ftc.teamcode.Auto.AutoFullFeatured.AutoActions.GoToNearestShootAreaAvoidHiveAction;
@@ -46,7 +46,7 @@ import org.firstinspires.ftc.teamcode.utility.RobotStateStore;
  * 取球点、发射区域）本身都在 {@code y < 0}，本类只把是否越界上报到遥测。
  *
  * <p><b>自适应停靠</b>：循环跑完或剩余时间降至 {@link HypParams#PARK_TIME_THRESHOLD_MS}（3 s）时，
- * 清空动作队列并改投 {@link AdaptiveParkAction}。
+ * 清空动作队列并改投 {@link ParkInZoneAction}。
  *
  * <p><b>盟友禁区守卫</b>：每帧查询 {@link AutoParams} 当前生效的盟友活动区，
  * 整机轮廓闯入时清空队列并改投「开到最近安全位姿」的脱困动作。
@@ -300,8 +300,7 @@ public class AutoRed extends LinearOpMode {
     /** 清空动作队列并投递自适应停靠（只执行一次）。 */
     private void startParking(ElapsedTime matchTime) {
         actionRunner.clear();
-        actionRunner.add(new AdaptiveParkAction(
-                drive, matchTime,
+        actionRunner.add(new ParkInZoneAction(drive, teamColor, matchTime,
                 HypParams.AUTONOMOUS_DURATION_MS,
                 HypParams.PARK_TIME_THRESHOLD_MS));
         parkScheduled = true;

@@ -25,14 +25,17 @@ ChassisLocalization_Encoder    （独立的"编码器航位推算"定位组件�
 - 封装 Road Runner `MecanumDrive` 与单例定位器 `RobotPosition`。
 - 提供**有头模式（机器人坐标系）**与**无头模式（场地坐标系）**两种手柄驾驶方式。
 - 构造时按 `isTeleOp` 选择初始位姿：遥控用 `StopPose*`，自动用 `startPose*`（取自 `HypParams`）。
+- 构造底盘前按阶段设置 Road Runner 轨迹约束：自动 `60 / -60 / 60`，手动 `80 / -80 / 80`；
+  这只影响规划轨迹，不改变手动摇杆的功率映射。
 - 提供停车与遥测接口。
 
 **使用方法（程序内调用）**
 
 | 方法 | 说明 |
 |---|---|
-| `new Chassis(hardwareMap, teamColor, actionRunner, telemetry, isTeleOp)` | 遥控/自动通用构造 |
-| `new Chassis(hardwareMap, teamColor, actionRunner, telemetry, startPose)` | 自定义初始位姿构造 |
+| `new Chassis(hardwareMap, teamColor, actionRunner, telemetry, isTeleOp)` | 遥控/自动通用构造，使用对应默认位姿 |
+| `new Chassis(hardwareMap, teamColor, actionRunner, telemetry, startPose)` | 自定义初始位姿；默认按自动阶段恢复 60 限制 |
+| `new Chassis(hardwareMap, teamColor, actionRunner, telemetry, startPose, isTeleOp)` | 自定义初始位姿并显式指定阶段；比赛 TeleOp 使用 `true` |
 | `update(Kx, Ky, Komega)` | 每帧调用，参数为左摇杆 X/Y、右摇杆 X（手柄原始值） |
 | `exchangeUseNoHeadMode()` / `setUseNoHeadMode(boolean)` | 切换/设定无头模式 |
 | `getUseNoHeadMode()` | 查询当前模式 |

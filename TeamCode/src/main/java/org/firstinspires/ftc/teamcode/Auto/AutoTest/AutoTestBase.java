@@ -1,6 +1,7 @@
 package org.firstinspires.ftc.teamcode.Auto.AutoTest;
 
 import com.acmerobotics.dashboard.FtcDashboard;
+import com.acmerobotics.dashboard.canvas.Canvas;
 import com.acmerobotics.dashboard.telemetry.TelemetryPacket;
 import com.acmerobotics.dashboard.telemetry.MultipleTelemetry;
 import com.acmerobotics.roadrunner.Action;
@@ -15,7 +16,14 @@ import org.firstinspires.ftc.teamcode.Parameter.HypParams;
 import org.firstinspires.ftc.teamcode.Parameter.TeamColor;
 import org.firstinspires.ftc.teamcode.Processors.RobotPosition.RobotPosition;
 import org.firstinspires.ftc.teamcode.Processors.VisionLocalizer.MT1Localizer;
+import org.firstinspires.ftc.teamcode.RoadRunner.Drawing;
 import org.firstinspires.ftc.teamcode.RoadRunner.MecanumDrive;
+import org.firstinspires.ftc.teamcode.utility.DashboardFieldPublisher;
+import org.firstinspires.ftc.teamcode.utility.DriverStationTelemetry;
+import com.qualcomm.robotcore.eventloop.opmode.Config;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * AutoTest 测试族公共骨架（<b>非比赛程序</b>）。
@@ -33,6 +41,7 @@ import org.firstinspires.ftc.teamcode.RoadRunner.MecanumDrive;
  *       轨迹照常执行，不会停车或重新规划。</li>
  * </ul>
  */
+@Config
 public abstract class AutoTestBase extends LinearOpMode {
 
     /** 测试名（遥测与 Dashboard 显示） */
@@ -63,6 +72,12 @@ public abstract class AutoTestBase extends LinearOpMode {
 
     private static final PoseVelocity2d STOP = new PoseVelocity2d(new Vector2d(0, 0), 0);
 
+    /** 最近实际走过的轨迹点（给 Dashboard Field 灰色 polyline 用，上限 150 ≈ 3 s） */
+    private static final int TRAIL_MAX_FRAMES = 150;
+    private static final double MIN_SEG_INCH  = 0.2;
+    private final List<Pose2d> trail = new ArrayList<>(TRAIL_MAX_FRAMES + 1);
+    private Pose2d lastTrailPose = null;
+
     @Override
     public final void runOpMode() {
         telemetry = new MultipleTelemetry(telemetry, FtcDashboard.getInstance().getTelemetry());
@@ -71,6 +86,7 @@ public abstract class AutoTestBase extends LinearOpMode {
         final Pose2d start = blue ? HypParams.startPoseBlue : HypParams.startPoseRed;
         final boolean wantVision = visionMode();
 
+        MecanumDrive.useAutoProfile();
         initDrive(start, blue, wantVision);
 
         while (!isStarted() && !isStopRequested()) {
@@ -100,23 +116,55 @@ public abstract class AutoTestBase extends LinearOpMode {
         updatePose();
 
         Action route = buildRoute(drive, start, blue);
-        TelemetryPacket packet = new TelemetryPacket();
+        trail.clear();
+        lastTrailPose = null;
         boolean done = false;
 
         while (opModeIsActive()) {
+            // 1. 推进定位（纯路径组在本方法末尾用 publish 发这一帧的实际轨迹 + 位姿）
             updatePose();
             if (visionActive) {
                 maybeCorrectVision(timer.milliseconds());
             }
+            trackSpeed();
+
+            // 2. 构造这一帧的 packet —— 统一承载：规划轨迹 + 实际轨迹 + 当前位姿 + 遥测数值
+            TelemetryPacket packet = new TelemetryPacket();
+            Canvas c = packet.fieldOverlay();
+
+            // 2a. 画规划轨迹（Road Runner 自带的彩色 polyline）
+            //     preview() 的语义就是「把 planned path 画到 fieldOverlay 上」，
+            //     独立于 run()；ActionRunner 里也这么调。
+            route.preview(c);
+
+            // 2b. 推进轨迹（若还没跑完）
             if (!done) {
                 // Road Runner Action.run：true = 仍在运行，false = 已完成。
                 done = !route.run(packet);
-                packet = new TelemetryPacket();
             }
-            trackSpeed();
 
+            // 2c. 画实际走过的灰色轨迹 + 当前机器人位姿
+            drawActualTrail(c);
+            Pose2d pose = drive.localizer.getPose();
+            c.setStroke("#3F51B5");
+            Drawing.drawRobot(c, pose);
+
+            // 2d. 本帧遥测数值（Chart 视图用）
+            PoseVelocity2d v = drive.getLastVelocity();
+            double speed = v == null ? 0 : Math.hypot(v.linearVel.x, v.linearVel.y);
+            packet.put("x", pose.position.x);
+            packet.put("y", pose.position.y);
+            packet.put("heading_deg", Math.toDegrees(pose.heading.toDouble()));
+            packet.put("speed", speed);
+            packet.put("speed_max", maxSpeed);
+            packet.put("vision_fixes", visionFixes);
+
+            // 3. 这一帧的所有 fieldOverlay 与遥测数值一次性发出
+            FtcDashboard.getInstance().sendTelemetryPacket(packet);
+
+            // 4. Driver Station 遥测（独立 MultipleTelemetry 链路，不影响 Dashboard Field）
             double elapsed = timer.seconds();
-            showTelemetry(elapsed, done);
+            showDriverStationTelemetry(elapsed, done);
 
             if (done) {
                 holdPositions();
@@ -135,6 +183,9 @@ public abstract class AutoTestBase extends LinearOpMode {
 
     /** 初始化底盘：视觉组走融合定位，失败或纯路径组走 Pinpoint 内置里程计。 */
     private void initDrive(Pose2d start, boolean blue, boolean wantVision) {
+        // 每次 init 都清空 Dashboard 轨迹历史，防止上一局（包括 Vision 组）的灰色 polyline 残留
+        DashboardFieldPublisher.reset();
+
         if (wantVision) {
             try {
                 RobotPosition.RobotPositioninit(
@@ -155,12 +206,31 @@ public abstract class AutoTestBase extends LinearOpMode {
         visionActive = false;
     }
 
-    /** 逐帧推进定位：融合组必须走 RobotPosition（EKF 唯一推进点），否则直接推进 MecanumDrive。 */
+    /**
+     * 逐帧推进定位 + 把当前位姿记入实际轨迹历史。
+     *
+     * <p>纯路径组直接推进 MecanumDrive.updatePoseEstimate()；视觉组走 RobotPosition.update()
+     * （内部同样推进里程计 + EKF + 可选视觉校准）。两组最后都在这里把当前 pose 记入 trail——
+     * 主循环里的统一 packet 会把 trail 画成灰色 polyline、当前 pose 画成蓝色机器人。
+     *
+     * <p>注意：本方法<b>不再</b>单独 send TelemetryPacket；所有 fieldOverlay 操作统一在主循环
+     * 的同一个 packet 里完成，避免覆盖。
+     */
     private void updatePose() {
         if (visionActive) {
             RobotPosition.getInstance().update();
         } else {
             drive.updatePoseEstimate();
+        }
+        // 两组都在这里记录实际走过的轨迹（用于主循环的 drawActualTrail）
+        Pose2d pose = drive.localizer.getPose();
+        if (lastTrailPose == null
+                || pose.position.minus(lastTrailPose.position).norm() >= MIN_SEG_INCH) {
+            trail.add(new Pose2d(pose.position, pose.heading));
+            lastTrailPose = pose;
+            while (trail.size() > TRAIL_MAX_FRAMES) {
+                trail.remove(0);
+            }
         }
     }
 
@@ -222,12 +292,31 @@ public abstract class AutoTestBase extends LinearOpMode {
         double t0 = timer.seconds();
         while (opModeIsActive() && timer.seconds() - t0 < 1.2) {
             updatePose();
-            showTelemetry(timer.seconds(), true);
+            showDriverStationTelemetry(timer.seconds(), true);
             sleep(20);
         }
     }
 
-    private void showTelemetry(double elapsed, boolean done) {
+    /** 把最近实际走过的轨迹（灰色 polyline）画到 Dashboard Field overlay 上。 */
+    private void drawActualTrail(Canvas c) {
+        int n = trail.size();
+        if (n < 2) {
+            return;
+        }
+        double[] xs = new double[n];
+        double[] ys = new double[n];
+        for (int i = 0; i < n; i++) {
+            Pose2d p = trail.get(i);
+            xs[i] = p.position.x;
+            ys[i] = p.position.y;
+        }
+        c.setStroke("#BDC3C7");   // 浅灰 —— 与规划轨迹的彩色形成对比
+        c.setStrokeWidth(2);
+        c.strokePolyline(xs, ys);
+    }
+
+    /** Driver Station 遥测（独立 MultipleTelemetry 链路，不影响 Dashboard Field）。 */
+    private void showDriverStationTelemetry(double elapsed, boolean done) {
         Pose2d pose = drive.localizer.getPose();
         PoseVelocity2d v = drive.getLastVelocity();
         double speed = v == null ? 0 : Math.hypot(v.linearVel.x, v.linearVel.y);
@@ -247,15 +336,6 @@ public abstract class AutoTestBase extends LinearOpMode {
             telemetry.addData("Last fix in / deg", String.format("%.1f / %.1f", lastFixIn, lastFixDeg));
         }
         telemetry.update();
-
-        TelemetryPacket p = new TelemetryPacket();
-        p.put("x", pose.position.x);
-        p.put("y", pose.position.y);
-        p.put("heading_deg", Math.toDegrees(pose.heading.toDouble()));
-        p.put("speed", speed);
-        p.put("speed_max", maxSpeed);
-        p.put("vision_fixes", visionFixes);
-        FtcDashboard.getInstance().sendTelemetryPacket(p);
     }
 
     /** 角度归一化到 (-π, π]。 */

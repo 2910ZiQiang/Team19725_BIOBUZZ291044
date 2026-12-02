@@ -8,7 +8,7 @@ import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import org.firstinspires.ftc.teamcode.RoadRunner.MecanumDrive;
 
 /**
- * 测试：绕 HIVE 下方封闭环形（纯规划路径，Pinpoint 里程计）。
+ * 测试：紧凑封闭环形（纯规划路径，Pinpoint 里程计）。
  *
  * <p>圆角矩形闭环、航向不变，考察麦轮横移/斜移、连续过弯与闭环回位精度。
  */
@@ -21,7 +21,7 @@ public class AutoTestHiveLoop extends AutoTestBase {
 
     @Override
     protected String testName() {
-        return "绕 HIVE 环形 HiveLoop";
+        return "封闭闭环 HiveLoop";
     }
 
     @Override

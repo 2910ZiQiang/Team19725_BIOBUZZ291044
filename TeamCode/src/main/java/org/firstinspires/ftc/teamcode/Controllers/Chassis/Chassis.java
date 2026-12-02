@@ -64,28 +64,27 @@ public class Chassis {
     private final TeamColor teamColor;
 
     public Chassis(HardwareMap hardwareMap, TeamColor teamColor, ActionRunner actionRunner, Telemetry telemetry, boolean isTeleOp) {
-        this.teamColor = teamColor;
-        Pose2d initPose;
-        if (isTeleOp) {
-            initPose = (teamColor == TeamColor.RED) ?
-                    HypParams.StopPoseRed : HypParams.StopPoseBlue;
-        } else {
-            initPose = (teamColor == TeamColor.RED) ?
-                    HypParams.startPoseRed : HypParams.startPoseBlue;
-        }
-        RobotPosition.RobotPositioninit(hardwareMap, initPose, teamColor);
-        this.drive = RobotPosition.getInstance().getDrive();
-        this.actionRunner = actionRunner;
-        this.telemetry = telemetry;
-        this.brakeServoL = hardwareMap.get(Servo.class, BRAKE_SERVO_L_NAME);
-        this.brakeServoR = hardwareMap.get(Servo.class, BRAKE_SERVO_R_NAME);
-        // 上电默认抬起刹车，等待上层显式 stop(true) 放下
-        applyBrake(false);
-
+        this(hardwareMap, teamColor, actionRunner, telemetry,
+                isTeleOp
+                        ? (teamColor == TeamColor.RED ? HypParams.StopPoseRed : HypParams.StopPoseBlue)
+                        : (teamColor == TeamColor.RED ? HypParams.startPoseRed : HypParams.startPoseBlue),
+                isTeleOp);
     }
 
+    /** 自动程序使用的位姿构造：默认恢复 60 的轨迹限制。 */
     public Chassis(HardwareMap hardwareMap, TeamColor teamColor, ActionRunner actionRunner, Telemetry telemetry, Pose2d startPose) {
+        this(hardwareMap, teamColor, actionRunner, telemetry, startPose, false);
+    }
+
+    /** 指定位姿与运行阶段；阶段参数必须在 RobotPosition 创建 MecanumDrive 前设置。 */
+    public Chassis(HardwareMap hardwareMap, TeamColor teamColor, ActionRunner actionRunner,
+                   Telemetry telemetry, Pose2d startPose, boolean isTeleOp) {
         this.teamColor = teamColor;
+        if (isTeleOp) {
+            MecanumDrive.useTeleOpProfile();
+        } else {
+            MecanumDrive.useAutoProfile();
+        }
         RobotPosition.RobotPositioninit(hardwareMap, startPose, teamColor);
         this.drive = RobotPosition.getInstance().getDrive();
         this.actionRunner = actionRunner;

@@ -1,0 +1,92 @@
+import { FLAT_KEYS, FLAT_SIDE_HINT_KEYS, KEY_CANDIDATES } from './constants';
+import type { FlywheelSide } from './types';
+
+export type ResolvedKeys = {
+  target?: string;
+  current?: string;
+  duty?: string;
+};
+
+/** Returns the first candidate caption that is actually present in a packet. */
+function firstPresent(data: { [key: string]: string }, candidates: string[]): string | undefined {
+  for (const key of candidates) {
+    if (data[key] !== undefined) {
+      return key;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Single motor bench OpModes publish flat captions (`target`, `velocity`, ...).
+ * They can state which flywheel they drive; read that here.
+ */
+export function resolveFlatSide(data: { [key: string]: string }): FlywheelSide | null {
+  for (const key of FLAT_SIDE_HINT_KEYS) {
+    const raw = data[key];
+    if (raw === undefined) {
+      continue;
+    }
+    const value = raw.trim().toUpperCase();
+    if (value === 'SMALL') {
+      return 'small';
+    }
+    if (value === 'BIG') {
+      return 'big';
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolves the telemetry captions of one flywheel from a telemetry packet.
+ * Device specific captions win; flat bench captions (`target`/`velocity`) are
+ * claimed by the side reported in telemetry and, without such a hint, by the
+ * big flywheel.
+ */
+export function resolveKeys(
+  data: { [key: string]: string },
+  side: FlywheelSide,
+  flatSide: FlywheelSide | null = null,
+): ResolvedKeys {
+  const candidates = KEY_CANDIDATES[side];
+  const device: ResolvedKeys = {
+    target: firstPresent(data, candidates.target),
+    current: firstPresent(data, candidates.current),
+    duty: firstPresent(data, candidates.duty),
+  };
+  if (device.target !== undefined || device.current !== undefined) {
+    return device;
+  }
+  if (FLAT_KEYS.target in data || FLAT_KEYS.current in data) {
+    if (flatSide !== null && flatSide !== side) {
+      return {};
+    }
+    return {
+      target: FLAT_KEYS.target in data ? FLAT_KEYS.target : undefined,
+      current: FLAT_KEYS.current in data ? FLAT_KEYS.current : undefined,
+      duty: FLAT_KEYS.duty in data ? FLAT_KEYS.duty : undefined,
+    };
+  }
+  return device;
+}
+
+/** Parses a dashboard telemetry value (always a string) into a number. */
+export function parseNumber(raw?: string): number {
+  if (raw === undefined) {
+    return Number.NaN;
+  }
+  const value = parseFloat(raw);
+  return Number.isFinite(value) ? value : Number.NaN;
+}
+
+export function describeKeys(keys: ResolvedKeys): string {
+  const parts: string[] = [];
+  if (keys.target) {
+    parts.push(`目标「${keys.target}」`);
+  }
+  if (keys.current) {
+    parts.push(`当前「${keys.current}」`);
+  }
+  return parts.length > 0 ? parts.join(' / ') : '未检测到飞轮键';
+}

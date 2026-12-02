@@ -26,6 +26,8 @@
    起步冲到最大速度、中段巡航、末端最快停止（梯形速度曲线）。
    实现方式：**一段移动只用一个 `actionBuilder` 链**，中间点作为链式途经点
    （段间速度连续、不中途停车）；约束来源为 `MecanumDrive.Params` 五参数。
+   自动初始化通过 `MecanumDrive.useAutoProfile()` 将 `maxWheelVel / minProfileAccel /
+   maxProfileAccel` 恢复为 `60 / -60 / 60`，防止沿用 TeleOp 的 80 设置。
    原理、标定与验证方法见
    [`RoadRunner/时间最优运动.md`](../../../RoadRunner/时间最优运动.md)。
 7. **多段组合**（`SequentialAction` / `ParallelAction`）：可把一个完整周期合成单个 Action 入队，
@@ -58,7 +60,7 @@
 | `AutoAimAction` | 底盘不动，炮台自动瞄准并发射（Turret 自动扣扳机） | `(MecanumDrive, Turret)` |
 | `AutoTurretAimShootWithChassisAction` | 底盘主动转向球门辅助瞄准，炮台自动瞄准并发射 | `(MecanumDrive, Turret)` |
 | `EatAction` | 底盘原地不动（每帧驱动归零），集球器吃球（默认 2.5 s）后停转 | `(Sweeper)` 或 `(Sweeper, long durationMs)` |
-| `AdaptiveParkAction` | T-3s 检测整机是否接触场地边框，接触则开到安全位置停靠，否则原地停止 | `(MecanumDrive, ElapsedTime matchTime, long durationMs, long leadTimeMs)` |
+| `ParkInZoneAction` | T-3s 检测整机是否接触场地边框，接触则开到安全位置停靠，否则原地停止 | `(MecanumDrive, ElapsedTime matchTime, long durationMs, long leadTimeMs)` |
 | `AutoCycleAction` | **保守版**：把「去取球点 → 吃球 → 去指定发射区 →（可选）瞄准」合成一个 Action（取球点仍停车） | `(TeamColor, Sweeper, Turret, Pose2d goal)` 或 `(…, int targetShootAreaIndex)`（0=otherShootArea /默认；1=FIRST；2=SECOND）；旧 boolean `goFirstShootArea` 兼容构造保留 |
 | `ContinuousRouteAction` | **合成版**：轨迹1（起点→取球点，绕开 Hive）→ 停车吃球 → 轨迹2（取球点→指定发射区）→（可选）瞄准；**两段轨迹之间停车** | `(TeamColor, Sweeper, Turret, Pose2d goal)` 或 `(…, int targetShootAreaIndex)`（同 AutoCycleAction）；旧 boolean 兼容构造保留 |
 | `ShootAreaApproachAction` | 「前往发射区域」类 Action 的行驶内核：路径三等分点处面向最近一次有效判定的 Hive 侧 + 抬升侧判定 + 必要时改道 | `(TeamColor, Pose2d start, List<Pose2d> baseWaypoints, int targetAreaIndex, boolean replanThroughHive)` |
@@ -331,77 +333,48 @@ new EatAction(sweeper);                       // 用 eatDurationMs 默认时长�
 new EatAction(sweeper, 1500);                 // 指定吃球时长
 ```
 
-## 12. AdaptiveParkAction（自适应停靠）
+## 12. ParkInZoneAction（停靠区域停靠）
 
-**作用**：自动阶段结束前 **3 秒**（T-3s）检测整机外接矩形是否接触场地边框，并据此决定
-**本局停靠点**。停靠点由当时位姿实时解算，**不是固定点**。
+**作用**：自动阶段结束前 **3 秒**（T-3s）自动选择**最近的停靠矩形区域**，
+规划最短路径，把机器人开进去使 **1/3 底盘** 位于区域内。
 
-**场地边界**：12 ft × 12 ft 场地以原点为中心，边界为 `|x| = |y| = 72 in`
-（`HypParams.fieldHalfSizeIn`）。
+**停靠区域**（`HypParams.java`）：
 
-**判定与动作**：
+| 队伍 | Zone 1 矩形（in） | Zone 2 矩形（in） |
+|------|-------------------|-------------------|
+| 红方 | x ∈ [-36, -24.5]，y ∈ [-72, -60] | x ∈ [-47.5, -36]，y ∈ [-72, -60] |
+| 蓝方 | x ∈ [24.5, 36]，y ∈ [60, 72]（红方 Z1 中心对称） | x ∈ [36, 47.5]，y ∈ [60, 72]（红方 Z2 中心对称） |
 
-| 检测结果 | 动作 | 停靠点 |
-|---------|------|--------|
-| 四角任一到达/越过 ±72 in（接触） | 沿 `strafeToLinearHeading` 轨迹开到最小平移解 | 解算出的安全位姿（动态） |
-| 四角全部在边界内（不接触） | `setDrivePowers(0,0,0)` 原地停止 | 检测时刻的当前位姿 |
-
-**最小平移解**（`safeParkPose`）：设底盘半长 / 半宽为 `L` / `W`，航向 `θ`，求旋转矩形的
-轴对齐半投影
-
-```
-ex = |L·cosθ| + |W·sinθ|
-ey = |L·sinθ| + |W·cosθ|
-```
-
-再把中心夹到 `[-limit+ex, limit-ex]`（y 同理），其中
-`limit = fieldHalfSizeIn - parkBorderMarginIn`。这样得到的**轴对齐包围盒**完全落在安全区内，
-且位移最小、**不改变航向**。
+**1/3 底盘进入约束**：目标中心 y = 区域前沿 + `L · (1 - 2·PARK_ENTER_RATIO)` = 区域前沿 + `L/3`。
+此时底盘前沿进入区域长度 = `L + L/3 = 2L/3`（= 1/3 全底盘）。航向：红方 `-π/2`（面向底部），蓝方 `+π/2`。
 
 **执行时序**：
 
-1. 未到 T-3s：每帧保持电机停止并返回 `true`（可提前入队，作为队列最后一个元素）；
-2. 到 T-3s：检测一次，记录 `borderContact` 与 `parkPose`；
-3. 接触 → 建轨迹并跟随；不接触 → 停车并立刻返回 `false`；
-4. 轨迹结束后再次停车并返回 `false`。
+1. 未到 T-3s：每帧保持电机停止并返回 `true`（可提前入队）；
+2. 到 T-3s：同时计算所有启用区域的目标位姿 + 欧氏距离，选近者；
+3. 构建 `strafeToLinearHeading` 轨迹并跟随；
+4. 轨迹结束后停车返回 `false`。
 
-**构造**（与 OpMode 共用同一个比赛计时器）：
+**构造**：
 
 ```java
-ElapsedTime matchTime = new ElapsedTime();   // START 后创建
-
 actionRunner.clear();
-actionRunner.add(new AdaptiveParkAction(
-        drive, matchTime,
+actionRunner.add(new ParkInZoneAction(
+        drive, teamColor, matchTime,
         HypParams.AUTONOMOUS_DURATION_MS,
         HypParams.PARK_TIME_THRESHOLD_MS));
 ```
 
-**参数说明**（均在 `Parameter/HypParams.java`，`@Config` 可在 Dashboard 实时调整）：
+**核心字段**（`ParkInZoneAction.useSecondParkZone`，Dashboard 可调）：
 
-| 参数 | 默认值 | 单位 | 含义 |
-|------|--------|------|------|
-| `AUTONOMOUS_DURATION_MS` | 30000 | ms | 自动阶段总时长，作为倒计时基准 |
-| `PARK_TIME_THRESHOLD_MS` | 3000 | ms | 停靠触发阈值（剩余时间 ≤ 该值即检测） |
-| `fieldHalfSizeIn` | 72.0 | in | 场地半边长（12 ft × 12 ft → ±72） |
-| `parkBorderMarginIn` | 3.0 | in | 停靠时整机外接盒与边框保留的安全间隙 |
-| `chassisHalfLengthIn` / `chassisHalfWidthIn` | 见 HypParams | in | 整机轮廓半长 / 半宽，用于外接矩形 |
+| 字段 | 默认 | 含义 |
+|------|------|------|
+| `useSecondParkZone` | `true` | `true`：同时启用两个区域并选近者；`false`：仅用 Zone 1 |
 
-**遥测键**（FTC Dashboard）：
+**对外查询**：`selectedZone()`（1/2/0）、`parkPose()`（T-3s 后）。
 
-| 键 | 含义 |
-|----|------|
-| `AdaptivePark` | 阶段文字（`waiting until T-3s` / `no border contact -> stop` / `border contact -> moving inside`） |
-| `AdaptivePark remaining(ms)` | 等待阶段的剩余时间 |
-| `AdaptivePark park x` / `park y` / `park heading(deg)` | 本局停靠点 |
+**注意**：位姿来自融合定位，本 Action **不推进定位器**（OpMode 每帧唯一一次 `update()`）。
 
-**对外查询**：`borderContact()`、`parkPose()`。
-
-**注意**：
-
-- 位姿来自融合定位，本 Action **不推进定位器**（由 OpMode 每帧唯一一次 `update()`）。
-- 判据依赖定位精度；若实车贴边仍有压线风险，调大 `parkBorderMarginIn`（如 4~5 in）。
-- 极端情况下（外接盒大于安全区）退回场地中心 `(0,0)`，航向不变。
 
 ## 13. AutoCycleAction（保守版：周期组合）
 
@@ -603,7 +576,7 @@ GoToShootAreaAction → AutoAimAction →（发射）
 GoToEatPointAction / GoToNearestEatPointAction → EatAction
 GoToOtherShootAreaViaHiveAction / GoToOtherShootAreaAvoidHiveAction → AutoAimAction →（发射）
 GoToUnvisitedEatPointViaHiveAction / GoToUnvisitedEatPointAvoidHiveAction → EatAction
-剩余时间 ≤ PARK_TIME_THRESHOLD_MS → ActionRunner.clear() + AdaptiveParkAction
+剩余时间 ≤ PARK_TIME_THRESHOLD_MS → ActionRunner.clear() + ParkInZoneAction
 ```
 
 **整周期组合（可选，见 13 / 14 节）**：
@@ -647,7 +620,7 @@ TO_SHOOT_AREA  → 三层优先级：
                  3. 否则 → 投 GoToShootAreaAction(SECOND)（默认第二发射区域）
 AIM_SHOOT      → 瞄准发射 Action（1 发）
 CYCLE_END      → cyclesDone++；未满 CYCLES 回 TO_EAT_POINT，满则转 PARKING
-PARKING        → AdaptiveParkAction
+PARKING        → ParkInZoneAction
 STOP
 ```
 
@@ -708,7 +681,7 @@ STOP
 
 主循环每帧计算 `remainingMs`；一旦
 `remainingMs <= PARK_TIME_THRESHOLD_MS` 且尚未投递过停靠动作，立即
-`actionRunner.clear()` 中断**正在执行**的任意 Action，再投递 `AdaptiveParkAction`，
+`actionRunner.clear()` 中断**正在执行**的任意 Action，再投递 `ParkInZoneAction`，
 并用 `parkScheduled` 保证只投递一次。因此即使上一段长轨迹尚未跑完，T-3s 也一定会转入停靠。
 另外 `CYCLE_END` 跑满 `CYCLES` 次时也会立即转入同一段停靠流程。
 
@@ -749,13 +722,13 @@ STOP
 
 ```
 CYCLE   → AutoCycleAction / ContinuousRouteAction（队列空闲即投递下一周期）
-T-3s    → actionRunner.clear() + AdaptiveParkAction
-PARKING → AdaptiveParkAction
+T-3s    → actionRunner.clear() + ParkInZoneAction
+PARKING → ParkInZoneAction
 STOP
 ```
 
 - `CYCLE` 状态下：动作队列空闲且未在脱困时，立即 `actionRunner.add(new 周期Action(...))`；
-- T-3s：`actionRunner.clear()` 中断正在执行的周期，投递 `AdaptiveParkAction`，状态切到 `PARKING`；
+- T-3s：`actionRunner.clear()` 中断正在执行的周期，投递 `ParkInZoneAction`，状态切到 `PARKING`；
 - `PARKING` 完成 → `STOP`。
 
 ### 构造与关键参数
@@ -1029,7 +1002,7 @@ AutoParams.useAllyZones = false;   // 等价于在 Dashboard 取消勾选
 | `Test: AutoAim` | `AutoAimAction` |
 | `Test: Eat` | `EatAction` |
 
-> `AdaptiveParkAction` 没有独立测试 OpMode：它的触发依赖比赛计时与自动阶段完整流程，
+> `ParkInZoneAction` 没有独立测试 OpMode：它的触发依赖比赛计时与自动阶段完整流程，
 > 请通过 `AutoRed` / `AutoBlue` 实机联调验证（重点观察 T-3s 是否停车、接触时是否向场内移动、
 > Dashboard 的 `AdaptivePark park x/y` 是否为场内位置）。
 >

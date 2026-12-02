@@ -14,9 +14,12 @@ import org.firstinspires.ftc.teamcode.RoadRunner.MecanumDrive;
  * <ul>
  *   <li>HIVE 区域：x ∈ [-24, 24]，y ∈ [-25, -1]；</li>
  *   <li>本目录所有路径中心线 y ≤ -40（离 HIVE 下沿至少 15 in，扣掉机身半宽后仍有 ≥ 6.5 in 余量）；</li>
- *   <li>四条路径合计收进 x ∈ [-44, 44]、y ∈ [-62, -40] 的包络，宽 88 in、高 22 in，
- *       小于 4 × 5 块标准地垫对应的 96 × 120 in 区域。</li>
+ *   <li>四条路径全部收在起始位姿附近：x ∈ [-66, 18]、y ∈ [-68, -40]，
+ *       宽 84 in、高 28 in，完全落在 <b>3 × 4 块标准地垫（96 × 72 in）</b> 范围内，不需要整块比赛场地。</li>
  * </ul>
+ *
+ * <p><b>注意</b>：上述范围是路径中心线；实际可用面积还要加上机身外廓（约半长 9 in、半宽 8.5 in），
+ * 3 × 4 块地垫已留出足够余量。
  *
  * <p>所有轨迹由 {@link MecanumDrive#actionBuilder(Pose2d)} 生成（首尾速度为 0、按
  * {@link MecanumDrive.Params#maxWheelVel} 限速），途经点之间不停车，用于考察：
@@ -32,16 +35,17 @@ public final class AutoTestPaths {
     }
 
     /**
-     * 蛇形绕行：在 HIVE 下方的开阔带做 4 次大 S 弯，最后原地转向朝场心。
+     * 蛇形绕行：在起始位姿附近做 4 次反向 S 弯，最后原地转向。
      * 测试点：连续反向曲率下的横向跟踪与速度保持。
      */
     public static Action slalom(MecanumDrive drive, Pose2d start, boolean blue) {
         return drive.actionBuilder(start)
-                .splineTo(v(-16, -42, blue), 0)
-                .splineTo(v(12, -62, blue), 0)
-                .splineTo(v(34, -42, blue), 0)
-                .splineTo(v(44, -58, blue), 0)
-                .splineToLinearHeading(p(44, -40, Math.PI / 2, blue), mirroredAngle(Math.PI / 2, blue))
+                .splineTo(v(-56, -40, blue), 0)
+                .splineTo(v(-45, -66, blue), 0)
+                .splineTo(v(-34, -40, blue), 0)
+                .splineTo(v(-23, -66, blue), 0)
+                .splineTo(v(-12, -40, blue), 0)
+                .splineToLinearHeading(p(-12, -54, Math.PI / 2, blue), mirroredAngle(Math.PI / 2, blue))
                 .build();
     }
 
@@ -51,26 +55,27 @@ public final class AutoTestPaths {
      */
     public static Action highSpeedRun(MecanumDrive drive, Pose2d start, boolean blue) {
         return drive.actionBuilder(start)
-                .splineToLinearHeading(p(-40, -58, 0, blue), 0)
-                .strafeToLinearHeading(v(40, -58, blue), 0)
-                .strafeToLinearHeading(v(40, -58, blue), mirroredAngle(Math.PI, blue))
-                .strafeToLinearHeading(v(-40, -58, blue), mirroredAngle(Math.PI, blue))
+                .splineToLinearHeading(p(-66, -66, 0, blue), 0)
+                .strafeToLinearHeading(v(18, -66, blue), 0)
+                // 原地掉头：x 微移 0.1 in 保证段有实际位移（纯航向变化段在极端情况下可能有问题）
+                .strafeToLinearHeading(v(18.1, -66, blue), mirroredAngle(Math.PI, blue))
+                .strafeToLinearHeading(v(-66, -66, blue), mirroredAngle(Math.PI, blue))
                 .build();
     }
 
     /**
-     * 绕 HIVE 下方的封闭环形（圆角矩形，航向保持不变）。
+     * 封闭环形（圆角矩形，航向保持不变）。
      * 测试点：麦轮横移/斜移能力、连续过弯的速度损失、闭环回位精度。
      */
     public static Action hiveLoop(MecanumDrive drive, Pose2d start, boolean blue) {
         return drive.actionBuilder(start)
-                .splineTo(v(-40, -44, blue), Math.PI / 2)
-                .splineTo(v(40, -44, blue), 0)
-                .splineTo(v(44, -49, blue), -Math.PI / 2)
-                .splineTo(v(40, -58, blue), Math.PI)
-                .splineTo(v(-40, -58, blue), Math.PI)
-                .splineTo(v(-44, -49, blue), Math.PI / 2)
-                .splineTo(v(-40, -44, blue), 0)
+                .splineTo(v(-62, -46, blue), Math.PI / 2)
+                .splineTo(v(14, -46, blue), 0)
+                .splineTo(v(18, -56, blue), -Math.PI / 2)
+                .splineTo(v(14, -66, blue), Math.PI)
+                .splineTo(v(-62, -66, blue), Math.PI)
+                .splineTo(v(-66, -56, blue), Math.PI / 2)
+                .splineTo(v(-62, -46, blue), 0)
                 .build();
     }
 
@@ -80,16 +85,16 @@ public final class AutoTestPaths {
      */
     public static Action figureEight(MecanumDrive drive, Pose2d start, boolean blue) {
         return drive.actionBuilder(start)
-                .splineTo(v(-12, -41, blue), 0)
-                .splineTo(v(0, -52, blue), -Math.PI / 2)
-                .splineTo(v(-12, -62, blue), Math.PI)
-                .splineTo(v(-24, -52, blue), Math.PI / 2)
-                .splineTo(v(-12, -41, blue), 0)
-                .splineTo(v(0, -52, blue), -Math.PI / 2)
-                .splineTo(v(12, -62, blue), Math.PI)
-                .splineTo(v(24, -52, blue), Math.PI / 2)
-                .splineTo(v(12, -41, blue), 0)
-                .splineTo(v(0, -52, blue), -Math.PI / 2)
+                .splineTo(v(-34, -41, blue), 0)
+                .splineTo(v(-20, -54, blue), -Math.PI / 2)
+                .splineTo(v(-34, -67, blue), Math.PI)
+                .splineTo(v(-48, -54, blue), Math.PI / 2)
+                .splineTo(v(-34, -41, blue), 0)
+                .splineTo(v(-20, -54, blue), -Math.PI / 2)
+                .splineTo(v(-6, -67, blue), Math.PI)
+                .splineTo(v(8, -54, blue), Math.PI / 2)
+                .splineTo(v(-6, -41, blue), 0)
+                .splineTo(v(-20, -54, blue), -Math.PI / 2)
                 .build();
     }
 

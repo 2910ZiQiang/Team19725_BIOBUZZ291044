@@ -27,6 +27,7 @@
 4. **单位**：坐标英寸，角度弧度，时间毫秒。
 5. **时间最优**：移动类 Action 均以 `MecanumDrive.PARAMS.maxWheelVel` 规划，
    梯形速度曲线（起步→巡航→最快停止），途经点作为链式途经点、段间不停车。
+   自动初始化统一调用 `MecanumDrive.useAutoProfile()`，三项平移轨迹约束为 `60 / -60 / 60`。
 6. **铲子提前放下**：传入 `Sweeper` 的移动 Action，按「剩余直线距离 ÷ 线速度」估算 ETA，
    当 ETA ≤ `HiveRouteAction.shovelLeadMs`（默认 1000 ms）时下发 `setShovelDown()`。
 
@@ -175,7 +176,7 @@ init 阶段遥测实时显示三项当前值；`AutoStartOptions.reset()` 每局
 | 发射区域选择 | 固定 SECOND（可开关切 FIRST） | 就近 + 抬升侧改道 | 单段直达 + 抬升侧检查 |
 | 行驶中三等分点改道 | ❌ 无 | ✅ 有（`ShootAreaApproachAction`） | ❌ 无 |
 | 盟友禁区守卫 | ❌ 无 | ✅ 有 | ✅ 有 |
-| 时间不够时停靠 | ✅ `PARK_TIME_THRESHOLD_MS` | ✅ `AdaptiveParkAction`（自适应） | ✅ 自适应 |
+| 时间不够时停靠 | ✅ `PARK_TIME_THRESHOLD_MS` | ✅ `ParkInZoneAction`（自适应） | ✅ 自适应 |
 | 地面吸球 | ✅（`*TakeGroundball`） | ❌ | ❌ |
 
 ## 7. 已知限制

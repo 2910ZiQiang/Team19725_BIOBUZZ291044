@@ -1,0 +1,464 @@
+/**
+ * Small dependency free canvas chart used by the flywheel views. It draws a
+ * fixed x range (either the live 1 s window, the whole run, or one zoomed
+ * event), a target/current pair of series, dashed reference lines and a shaded
+ * event span. Missing telemetry values are drawn as 0 (the same contract as the
+ * dashboard graphs).
+ *
+ * The axis helpers below are copies of the module private helpers of
+ * `views/GraphView/Graph.ts`, so both chart families use identical scaling.
+ */
+
+type ChartAxis = { min: number; max: number; spacing: number };
+
+function niceNum(range: number, round: boolean): number {
+  const exponent = Math.floor(Math.log10(range));
+  const fraction = range / 10 ** exponent;
+  let niceFraction: number;
+  if (round) {
+    if (fraction < 1.5) {
+      niceFraction = 1;
+    } else if (fraction < 3) {
+      niceFraction = 2;
+    } else if (fraction < 7) {
+      niceFraction = 5;
+    } else {
+      niceFraction = 10;
+    }
+  } else if (fraction <= 1) {
+    niceFraction = 1;
+  } else if (fraction <= 2) {
+    niceFraction = 2;
+  } else if (fraction <= 5) {
+    niceFraction = 5;
+  } else {
+    niceFraction = 10;
+  }
+  return niceFraction * 10 ** exponent;
+}
+
+export function getAxisScaling(min: number, max: number, maxTicks: number): ChartAxis {
+  const span = max - min > 0 ? max - min : 1;
+  const range = niceNum(span, false);
+  const tickSpacing = niceNum(range / Math.max(1, maxTicks - 1), true);
+  const niceMin = Math.floor(min / tickSpacing) * tickSpacing;
+  const niceMax = (Math.floor(max / tickSpacing) + 1) * tickSpacing;
+  return { min: niceMin, max: niceMax, spacing: tickSpacing };
+}
+
+export function formatTicks(tickValue: number, ticks: number[]): string {
+  if (ticks.length < 2) {
+    return `${tickValue}`;
+  }
+  let delta = ticks.length > 3 ? ticks[2] - ticks[1] : ticks[1] - ticks[0];
+  if (Math.abs(delta) > 1 && tickValue !== Math.floor(tickValue)) {
+    delta = tickValue - Math.floor(tickValue);
+  }
+  if (tickValue === 0) {
+    return '0';
+  }
+  if (delta === 0 || !Number.isFinite(delta)) {
+    return tickValue.toFixed(0);
+  }
+  const numDecimal = Math.max(Math.min(-Math.floor(Math.log10(Math.abs(delta))), 20), 0);
+  return tickValue.toFixed(numDecimal);
+}
+
+function getTickValues(axis: ChartAxis): number[] {
+  const count = Math.max(1, Math.round((axis.max - axis.min) / axis.spacing));
+  const values: number[] = [];
+  for (let i = 0; i <= count; i += 1) {
+    values.push(axis.min + i * axis.spacing);
+  }
+  return values;
+}
+
+export function scale(value: number, fromLow: number, fromHigh: number, toLow: number, toHigh: number): number {
+  const fraction = (toHigh - toLow) / (fromHigh - fromLow);
+  return toLow + fraction * (value - fromLow);
+}
+
+export type ChartSeries = {
+  name: string;
+  color: string;
+  ts: number[];
+  vs: number[];
+  /** first index to draw, skips the idle part before the flywheel starts */
+  from?: number;
+};
+
+export type ChartReferenceLine = {
+  y: number;
+  color: string;
+  label?: string;
+  dashed?: boolean;
+};
+
+export type ChartSpan = {
+  from: number;
+  to: number;
+  color: string;
+};
+
+export type ChartStyle = {
+  gridColor: string;
+  textColor: string;
+  fontSize?: number;
+  padding?: number;
+  maxTicks?: number;
+  lineWidth?: number;
+};
+
+export type ChartOptions = {
+  series: ChartSeries[];
+  xMin: number;
+  xMax: number;
+  yMin?: number;
+  yMax?: number;
+  style: ChartStyle;
+  xTickFormat?: (value: number) => string;
+  refLines?: ChartReferenceLine[];
+  spans?: ChartSpan[];
+  annotations?: string[];
+  /** default true */
+  legend?: boolean;
+  emptyText?: string;
+};
+
+/** missing telemetry values are plotted as 0 */
+function displayValue(value: number): number {
+  return Number.isFinite(value) ? value : 0;
+}
+
+function drawSeries(
+  ctx: CanvasRenderingContext2D,
+  series: ChartSeries,
+  xScale: (value: number) => number,
+  yScale: (value: number) => number,
+  plotWidth: number,
+  lineWidth: number,
+): void {
+  const from = Math.max(0, series.from ?? 0);
+  const total = series.ts.length;
+  if (total - from < 2) {
+    return;
+  }
+
+  ctx.beginPath();
+  ctx.strokeStyle = series.color;
+  ctx.lineWidth = lineWidth;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  let hasPoint = false;
+  const plot = (t: number, value: number) => {
+    const x = xScale(t);
+    const y = yScale(value);
+    if (!hasPoint) {
+      ctx.moveTo(x, y);
+      hasPoint = true;
+    } else {
+      ctx.lineTo(x, y);
+    }
+  };
+
+  if (total - from > plotWidth * 2) {
+    // pixel column min/max decimation: keeps single sample spikes visible
+    let column = Number.NaN;
+    let minValue = Number.POSITIVE_INFINITY;
+    let maxValue = Number.NEGATIVE_INFINITY;
+    let minT = 0;
+    let maxT = 0;
+    const flush = () => {
+      if (!Number.isFinite(column)) {
+        return;
+      }
+      if (minT <= maxT) {
+        plot(minT, minValue);
+        plot(maxT, maxValue);
+      } else {
+        plot(maxT, maxValue);
+        plot(minT, minValue);
+      }
+    };
+    for (let i = from; i < total; i += 1) {
+      const t = series.ts[i];
+      if (!Number.isFinite(t)) {
+        continue;
+      }
+      const value = displayValue(series.vs[i]);
+      const nextColumn = Math.floor(xScale(t) / 2);
+      if (nextColumn !== column) {
+        flush();
+        column = nextColumn;
+        minValue = value;
+        maxValue = value;
+        minT = t;
+        maxT = t;
+      } else {
+        if (value < minValue) {
+          minValue = value;
+          minT = t;
+        }
+        if (value > maxValue) {
+          maxValue = value;
+          maxT = t;
+        }
+      }
+    }
+    flush();
+  } else {
+    for (let i = from; i < total; i += 1) {
+      const t = series.ts[i];
+      if (!Number.isFinite(t)) {
+        continue;
+      }
+      plot(t, displayValue(series.vs[i]));
+    }
+  }
+
+  if (hasPoint) {
+    ctx.stroke();
+  }
+}
+
+function drawLegend(
+  ctx: CanvasRenderingContext2D,
+  series: ChartSeries[],
+  plotRight: number,
+  centerY: number,
+  fontSize: number,
+): void {
+  const items = series.filter((item) => item.ts.length > 1);
+  if (items.length === 0) {
+    return;
+  }
+  const keyLength = 16;
+  const keyGap = 6;
+  const itemGap = 12;
+  const widths = items.map((item) => keyLength + keyGap + ctx.measureText(item.name).width);
+  const totalWidth = widths.reduce((sum, width) => sum + width, 0) + itemGap * (items.length - 1);
+  let cursor = plotRight - totalWidth;
+  items.forEach((item, index) => {
+    ctx.strokeStyle = item.color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cursor, centerY);
+    ctx.lineTo(cursor + keyLength, centerY);
+    ctx.stroke();
+    ctx.fillStyle = item.color;
+    ctx.textAlign = 'left';
+    ctx.fillText(item.name, cursor + keyLength + keyGap, centerY);
+    cursor += widths[index] + itemGap;
+  });
+}
+
+export function drawChart(canvas: HTMLCanvasElement, options: ChartOptions): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    return;
+  }
+
+  const dpr = window.devicePixelRatio || 1;
+  const cssWidth = canvas.clientWidth || canvas.width / dpr;
+  const cssHeight = canvas.clientHeight || canvas.height / dpr;
+  if (cssWidth < 20 || cssHeight < 20) {
+    return;
+  }
+
+  const pixelWidth = Math.max(1, Math.round(cssWidth * dpr));
+  const pixelHeight = Math.max(1, Math.round(cssHeight * dpr));
+  if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+    canvas.width = pixelWidth;
+    canvas.height = pixelHeight;
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, cssWidth, cssHeight);
+
+  const style = options.style;
+  const fontSize = style.fontSize ?? 12;
+  const padding = style.padding ?? 10;
+  const maxTicks = style.maxTicks ?? 6;
+  const lineWidth = style.lineWidth ?? 1.6;
+
+  ctx.font = `${fontSize}px "Roboto", sans-serif`;
+  ctx.textBaseline = 'middle';
+
+  const xMin = Number.isFinite(options.xMin) ? options.xMin : 0;
+  const xMax = Number.isFinite(options.xMax) && options.xMax > xMin ? options.xMax : xMin + 1;
+
+  // ---- y range -----------------------------------------------------------
+  let yLow = Number.isFinite(options.yMin ?? Number.NaN) ? (options.yMin as number) : Number.NaN;
+  let yHigh = Number.isFinite(options.yMax ?? Number.NaN) ? (options.yMax as number) : Number.NaN;
+  if (!Number.isFinite(yLow) || !Number.isFinite(yHigh)) {
+    let low = Number.POSITIVE_INFINITY;
+    let high = Number.NEGATIVE_INFINITY;
+    const include = (value: number) => {
+      low = Math.min(low, value);
+      high = Math.max(high, value);
+    };
+    for (const series of options.series) {
+      const from = Math.max(0, series.from ?? 0);
+      for (let i = from; i < series.ts.length; i += 1) {
+        if (Number.isFinite(series.ts[i])) {
+          include(displayValue(series.vs[i]));
+        }
+      }
+    }
+    for (const line of options.refLines ?? []) {
+      if (Number.isFinite(line.y)) {
+        include(line.y);
+      }
+    }
+    if (!Number.isFinite(yLow)) {
+      yLow = Number.isFinite(low) ? low : 0;
+    }
+    if (!Number.isFinite(yHigh)) {
+      yHigh = Number.isFinite(high) ? high : 0;
+    }
+    if (yLow === yHigh) {
+      yLow = yLow - 1;
+      yHigh = yHigh + 1;
+    }
+  }
+  if (!(yHigh > yLow)) {
+    yHigh = yLow + 1;
+  }
+
+  const yAxis = getAxisScaling(yLow, yHigh, maxTicks);
+  const yTickValues = getTickValues(yAxis);
+  const yTickLabels = yTickValues.map((value) => formatTicks(value, yTickValues));
+
+  let yLabelWidth = 0;
+  for (const label of yTickLabels) {
+    yLabelWidth = Math.max(yLabelWidth, ctx.measureText(label).width);
+  }
+
+  const annotations = (options.annotations ?? []).filter((line) => line.length > 0);
+  const lineHeight = fontSize + 3;
+  const annotationsHeight = annotations.length > 0 ? annotations.length * lineHeight + 2 : 0;
+
+  const plotLeft = padding + yLabelWidth + 8;
+  const plotTop = padding + annotationsHeight;
+  const plotRight = cssWidth - padding;
+  const plotBottom = cssHeight - padding - fontSize - 6;
+  const plotWidth = plotRight - plotLeft;
+  const plotHeight = plotBottom - plotTop;
+  if (plotWidth < 30 || plotHeight < 24) {
+    return;
+  }
+
+  const xScale = (value: number) => scale(value, xMin, xMax, plotLeft, plotRight);
+  const yScale = (value: number) => scale(value, yAxis.min, yAxis.max, plotBottom, plotTop);
+
+  // ---- annotations and legend -------------------------------------------
+  ctx.fillStyle = style.textColor;
+  ctx.textAlign = 'left';
+  annotations.forEach((line, index) => {
+    ctx.fillText(line, padding, padding + index * lineHeight + fontSize / 2);
+  });
+  if (options.legend !== false) {
+    drawLegend(ctx, options.series, plotRight, padding + fontSize / 2, fontSize);
+  }
+
+  // ---- event spans -------------------------------------------------------
+  for (const span of options.spans ?? []) {
+    const from = Math.max(plotLeft, xScale(span.from));
+    const to = Math.min(plotRight, xScale(span.to));
+    if (to <= from) {
+      continue;
+    }
+    ctx.fillStyle = span.color;
+    ctx.fillRect(from, plotTop, to - from, plotHeight);
+  }
+
+  // ---- grid --------------------------------------------------------------
+  const xTickCount = 5;
+  ctx.strokeStyle = style.gridColor;
+  ctx.lineWidth = 1;
+  for (let i = 0; i < xTickCount; i += 1) {
+    const x = plotLeft + (plotWidth * i) / (xTickCount - 1);
+    ctx.beginPath();
+    ctx.moveTo(x, plotTop);
+    ctx.lineTo(x, plotBottom);
+    ctx.stroke();
+  }
+  for (const value of yTickValues) {
+    const y = yScale(value);
+    if (y < plotTop - 0.5 || y > plotBottom + 0.5) {
+      continue;
+    }
+    ctx.beginPath();
+    ctx.moveTo(plotLeft, y);
+    ctx.lineTo(plotRight, y);
+    ctx.stroke();
+  }
+
+  // ---- axis labels -------------------------------------------------------
+  ctx.fillStyle = style.textColor;
+  ctx.textAlign = 'right';
+  yTickValues.forEach((value, index) => {
+    ctx.fillText(yTickLabels[index], plotLeft - 6, yScale(value));
+  });
+
+  const xTickFormat = options.xTickFormat ?? ((value: number) => `${((value - xMin) / 1000).toFixed(1)}`);
+  for (let i = 0; i < xTickCount; i += 1) {
+    if (i === 0) {
+      ctx.textAlign = 'left';
+    } else if (i === xTickCount - 1) {
+      ctx.textAlign = 'right';
+    } else {
+      ctx.textAlign = 'center';
+    }
+    const value = xMin + ((xMax - xMin) * i) / (xTickCount - 1);
+    const x = plotLeft + (plotWidth * i) / (xTickCount - 1);
+    ctx.fillText(xTickFormat(value), x, plotBottom + fontSize / 2 + 5);
+  }
+
+  // ---- reference lines ---------------------------------------------------
+  for (const line of options.refLines ?? []) {
+    if (!Number.isFinite(line.y)) {
+      continue;
+    }
+    const y = yScale(line.y);
+    if (y < plotTop - 1 || y > plotBottom + 1) {
+      continue;
+    }
+    ctx.save();
+    ctx.strokeStyle = line.color;
+    ctx.lineWidth = 1;
+    if (line.dashed) {
+      ctx.setLineDash([4, 3]);
+    }
+    ctx.beginPath();
+    ctx.moveTo(plotLeft, y);
+    ctx.lineTo(plotRight, y);
+    ctx.stroke();
+    ctx.restore();
+    if (line.label) {
+      ctx.fillStyle = line.color;
+      ctx.textAlign = 'right';
+      ctx.fillText(line.label, plotRight - 4, y - fontSize / 2 - 1);
+    }
+  }
+
+  // ---- series ------------------------------------------------------------
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(plotLeft, plotTop, plotWidth, plotHeight);
+  ctx.clip();
+  for (const series of options.series) {
+    drawSeries(ctx, series, xScale, yScale, plotWidth, lineWidth);
+  }
+  ctx.restore();
+
+  // ---- empty state -------------------------------------------------------
+  const hasData = options.series.some((series) => series.ts.length - Math.max(0, series.from ?? 0) >= 2);
+  if (!hasData && options.emptyText) {
+    ctx.fillStyle = style.textColor;
+    ctx.globalAlpha = 0.65;
+    ctx.textAlign = 'center';
+    ctx.fillText(options.emptyText, plotLeft + plotWidth / 2, plotTop + plotHeight / 2);
+    ctx.globalAlpha = 1;
+  }
+}

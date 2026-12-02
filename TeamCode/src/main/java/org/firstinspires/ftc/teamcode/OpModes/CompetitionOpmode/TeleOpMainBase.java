@@ -151,7 +151,7 @@ public abstract class TeleOpMainBase extends LinearOpMode {
         Pose2d initPose = (storedPose != null) ? storedPose : defaultStopPose();
 
         actionRunner = new ActionRunner();
-        chassis = new Chassis(hardwareMap, teamColor, actionRunner, telemetry, initPose);
+        chassis = new Chassis(hardwareMap, teamColor, actionRunner, telemetry, initPose, true);
         sweeper = new Sweeper(hardwareMap, telemetry);
         turret = new Turret(hardwareMap, telemetry);
         turret.stop();
