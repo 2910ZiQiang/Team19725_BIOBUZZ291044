@@ -214,7 +214,7 @@ public class HypParams {
     public static long PARK_TIME_THRESHOLD_MS = 3000;
 
     /**
-     * FTC 场地半边长（英寸）：12 ft × 12 ft 场地以原点为中心，边界为 x/y = ±72。
+      * FTC 场地半边长（英寸）：12 ft × 12 ft 场地以原点为中心，边界为 x/y = ±72。
      * 用于 {@code AutoParams#nearestSafePose} 脱困时不得开出场地边框。
      */
     public static double fieldHalfSizeIn = 72.0;
