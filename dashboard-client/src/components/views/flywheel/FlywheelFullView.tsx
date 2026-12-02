@@ -19,6 +19,7 @@ import { flywheelEngine } from '@/flywheel/engine';
 import { formatElapsed, formatVelocity } from '@/flywheel/format';
 import type { FlywheelSide } from '@/flywheel/types';
 import { useLatestValues } from '@/flywheel/useLatestValues';
+import { useSessionState } from '@/flywheel/useSession';
 import { colors, ThemeConsumer } from '@/hooks/useTheme';
 
 type FlywheelFullViewProps = BaseViewProps &
@@ -34,6 +35,7 @@ function FlywheelFullChart({
 }: FlywheelFullViewProps & { isDarkMode: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const latest = useLatestValues(side);
+  const session = useSessionState();
 
   const style = useMemo<ChartStyle>(
     () => ({
@@ -135,6 +137,7 @@ function FlywheelFullChart({
           </span>
         </BaseViewIcons>
       </div>
+      <div className="px-4 pb-1 text-xs opacity-60">{session.label}</div>
       <BaseViewBody className="h-full">
         <AutoFitCanvas ref={canvasRef} onResize={draw} />
       </BaseViewBody>

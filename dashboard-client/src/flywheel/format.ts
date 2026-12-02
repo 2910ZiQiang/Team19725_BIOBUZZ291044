@@ -24,6 +24,15 @@ export function formatClock(t: number): string {
   return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}`;
 }
 
+/** absolute wall clock without milliseconds (compact status lines) */
+export function formatClockShort(t: number): string {
+  if (!Number.isFinite(t)) {
+    return '--:--:--';
+  }
+  const date = new Date(t);
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
 /** relative duration, e.g. "1.234 s" or "2m3.4s" */
 export function formatElapsed(ms: number): string {
   if (!Number.isFinite(ms)) {

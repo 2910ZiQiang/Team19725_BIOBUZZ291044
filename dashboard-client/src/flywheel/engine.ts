@@ -1,5 +1,11 @@
 import type { Telemetry } from '@/store/types/telemetry';
-import { HISTORY_RETENTION_MS, MAX_EVENTS, SIDE_ORDER } from './constants';
+import {
+  CLOCK_BACKSTEP_MS,
+  HISTORY_RETENTION_MS,
+  MAX_EVENTS,
+  SIDE_ORDER,
+  STALL_MS,
+} from './constants';
 import { EventDetector } from './detect';
 import { parseNumber, resolveFlatSide, resolveKeys } from './keys';
 import type { ResolvedKeys } from './keys';
@@ -39,6 +45,9 @@ class FlywheelEngine {
 
   lastT = Number.NaN;
 
+  /** wall clock of the newest ingested packet (browser time, ms) */
+  lastIngestWallMs = Number.NaN;
+
   private readonly detectors: Record<FlywheelSide, EventDetector>;
 
   private readonly listeners = new Set<() => void>();
@@ -67,14 +76,38 @@ class FlywheelEngine {
       if (!Number.isFinite(t) || t <= 0) {
         continue;
       }
-      if (Number.isFinite(this.lastT) && t <= this.lastT) {
-        // duplicate or out of order packet -- would tilt the time axis
-        continue;
+      if (Number.isFinite(this.lastT)) {
+        if (t <= this.lastT) {
+          if (this.lastT - t > CLOCK_BACKSTEP_MS) {
+            // the robot clock restarted (new run / RC reboot): the old history
+            // belongs to another run and would corrupt the time axis
+            this.reset();
+          } else {
+            // duplicate or out of order packet -- would tilt the time axis
+            continue;
+          }
+        }
       }
       const data = packet.data ?? {};
+      // any packet keeps the stream "alive", even when it carries no flywheel key
+      this.lastIngestWallMs = Date.now();
       const flatSide = resolveFlatSide(data);
       if (flatSide !== null && flatSide !== this.flatSide) {
         this.flatSide = flatSide;
+      }
+      // A packet without a single flywheel caption means the telemetry stream is
+      // not publishing flywheels (idle loop, stopped opmode, another opmode):
+      // keep the last known values instead of appending a fake zero dip.
+      let publishesFlywheel = false;
+      for (const side of SIDE_ORDER) {
+        const keys = resolveKeys(data, side, this.flatSide);
+        if (keys.target !== undefined || keys.current !== undefined) {
+          publishesFlywheel = true;
+          break;
+        }
+      }
+      if (!publishesFlywheel) {
+        continue;
       }
       for (const side of SIDE_ORDER) {
         const keys = resolveKeys(data, side, this.flatSide);
@@ -107,6 +140,19 @@ class FlywheelEngine {
     this.notify();
   }
 
+  /** True when the telemetry stream has been silent for longer than STALL_MS. */
+  isStalled(now = Date.now()): boolean {
+    if (!Number.isFinite(this.lastIngestWallMs)) {
+      return false;
+    }
+    return now - this.lastIngestWallMs > STALL_MS;
+  }
+
+  /** Wall clock of the newest ingested packet (NaN before the first packet). */
+  lastIngestTime(): number {
+    return this.lastIngestWallMs;
+  }
+
   /** Drops the whole history (a new opmode run starts). */
   reset(): void {
     for (const side of SIDE_ORDER) {
@@ -117,6 +163,7 @@ class FlywheelEngine {
     }
     this.events = [];
     this.lastT = Number.NaN;
+    this.lastIngestWallMs = Number.NaN;
     this.flatSide = null;
     this.notify();
   }

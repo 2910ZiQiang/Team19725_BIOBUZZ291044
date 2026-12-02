@@ -13,6 +13,7 @@ import { EVENT_KIND_LABEL, formatClock } from '@/flywheel/format';
 import { describeKeys } from '@/flywheel/keys';
 import type { FlywheelEvent } from '@/flywheel/types';
 import { useEngineTick } from '@/flywheel/useEngineTick';
+import { useSessionState } from '@/flywheel/useSession';
 import { colors, ThemeConsumer } from '@/hooks/useTheme';
 
 import FlywheelEventTile from './FlywheelEventTile';
@@ -90,6 +91,7 @@ function ThemedEventGrid({
  */
 function FlywheelEventArea() {
   useEngineTick(250);
+  const session = useSessionState();
 
   const complete = flywheelEngine.events.filter(
     (event) => event.complete && event.samples.length > 1,
@@ -107,7 +109,9 @@ function FlywheelEventArea() {
       <div className="flex">
         <BaseViewHeading>飞轮事件（自动检测：起速 / 掉速）</BaseViewHeading>
         <BaseViewIcons>
-          <span className="pr-2 text-sm">已检测 {complete.length} 次</span>
+          <span className="pr-2 text-sm">
+            已检测 {complete.length} 次 · {session.label}
+          </span>
           <button
             type="button"
             className="rounded border border-gray-300 px-2 py-0.5 text-xs dark:border-slate-600"

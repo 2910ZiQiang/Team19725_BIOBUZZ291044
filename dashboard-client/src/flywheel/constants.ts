@@ -85,3 +85,15 @@ export const OVERSHOOT_WINDOW_MS = 2000;
 /** events kept in memory / event charts shown at once */
 export const MAX_EVENTS = 200;
 export const MAX_EVENT_CARDS = 15;
+
+// ---------------------------------------------------------------------------
+// Session / retention -- the whole history survives an opmode stop and is only
+// dropped when the next opmode run really starts (see useFlywheelIngest)
+// ---------------------------------------------------------------------------
+
+/** no telemetry for this long means the stream stopped (ms) */
+export const STALL_MS = 1500;
+/** a packet this much older than the newest one means the robot clock restarted (ms) */
+export const CLOCK_BACKSTEP_MS = 1000;
+/** live window of the two target/current graphs (ms) */
+export const LIVE_WINDOW_MS = 1000;
