@@ -56,14 +56,22 @@ export const TARGET_QUANT_STEP = 20;
 export const DROP_DELTA_ABS = 100;
 export const DROP_DELTA_FRAC = 0.06;
 
-/** frames inside the band required to call a segment settled */
-export const SETTLE_FRAMES = 10;
-/** frames inside 2x band required before a drop may trigger */
-export const ARM_FRAMES = 10;
+/**
+ * Dwell requirements are expressed in TIME, not in frames: the robot may skip
+ * captions on some frames to save bandwidth, so "10 consecutive frames" would
+ * silently become an unpredictable amount of time. 200 ms is what 10 frames of
+ * 20 ms meant in the python tool.
+ */
+/** time inside the band required to call a segment settled (ms) */
+export const SETTLE_MS = 200;
+/** time inside 2x band required before a drop may trigger (ms) */
+export const ARM_MS = 200;
 /** minimum time on a constant target before a drop may trigger (ms) */
 export const ARM_MIN_MS = 250;
-/** frames inside the band required to call a drop recovered */
-export const RECOVER_FRAMES = 10;
+/** time inside the band required to call a drop recovered (ms) */
+export const RECOVER_MS = 200;
+/** a hole longer than this between two samples makes a dwell run start over (ms) */
+export const SAMPLE_GAP_MS = 400;
 
 /** target step that opens a spin-up event (tick/s) */
 export const STEP_THRESHOLD = 500;

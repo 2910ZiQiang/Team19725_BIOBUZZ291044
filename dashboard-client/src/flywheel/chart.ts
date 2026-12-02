@@ -2,8 +2,12 @@
  * Small dependency free canvas chart used by the flywheel views. It draws a
  * fixed x range (either the live 1 s window, the whole run, or one zoomed
  * event), a target/current pair of series, dashed reference lines and a shaded
- * event span. Missing telemetry values are drawn as 0 (the same contract as the
- * dashboard graphs).
+ * event span.
+ *
+ * A NaN sample means "this packet did not carry the caption" (the robot sends
+ * some captions only on selected frames to save bandwidth): it is skipped
+ * instead of being plotted as 0, so the curve keeps the last real value across
+ * the gap and never shows a fake plunge.
  *
  * The axis helpers below are copies of the module private helpers of
  * `views/GraphView/Graph.ts`, so both chart families use identical scaling.
@@ -125,9 +129,24 @@ export type ChartOptions = {
   emptyText?: string;
 };
 
-/** missing telemetry values are plotted as 0 */
-function displayValue(value: number): number {
-  return Number.isFinite(value) ? value : 0;
+/**
+ * A missing value (NaN) is not drawn: the polyline simply skips that sample, so
+ * a frame that carries no caption never turns into a fake plunge to 0. Gaps
+ * shorter than this are bridged by the straight line between the two real
+ * neighbours; a longer gap breaks the line, because the value in between is
+ * genuinely unknown.
+ */
+const GAP_CONNECT_MS = 500;
+
+/** Number of finite points of a series (a NaN sample is a hole, not a value). */
+function finiteCount(series: ChartSeries, from: number): number {
+  let count = 0;
+  for (let i = from; i < series.ts.length; i += 1) {
+    if (Number.isFinite(series.ts[i]) && Number.isFinite(series.vs[i])) {
+      count += 1;
+    }
+  }
+  return count;
 }
 
 function drawSeries(
@@ -140,26 +159,32 @@ function drawSeries(
 ): void {
   const from = Math.max(0, series.from ?? 0);
   const total = series.ts.length;
-  if (total - from < 2) {
+  if (finiteCount(series, from) < 2) {
     return;
   }
 
-  ctx.beginPath();
   ctx.strokeStyle = series.color;
   ctx.lineWidth = lineWidth;
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
 
   let hasPoint = false;
+  let lastT = Number.NaN;
   const plot = (t: number, value: number) => {
     const x = xScale(t);
     const y = yScale(value);
-    if (!hasPoint) {
+    if (hasPoint && t - lastT <= GAP_CONNECT_MS) {
+      ctx.lineTo(x, y);
+    } else {
+      if (hasPoint) {
+        // long hole: finish the segment, the next one starts on its own
+        ctx.stroke();
+      }
+      ctx.beginPath();
       ctx.moveTo(x, y);
       hasPoint = true;
-    } else {
-      ctx.lineTo(x, y);
     }
+    lastT = t;
   };
 
   if (total - from > plotWidth * 2) {
@@ -186,7 +211,12 @@ function drawSeries(
       if (!Number.isFinite(t)) {
         continue;
       }
-      const value = displayValue(series.vs[i]);
+      const value = series.vs[i];
+      if (!Number.isFinite(value)) {
+        flush();
+        column = Number.NaN;
+        continue;
+      }
       const nextColumn = Math.floor(xScale(t) / 2);
       if (nextColumn !== column) {
         flush();
@@ -213,7 +243,11 @@ function drawSeries(
       if (!Number.isFinite(t)) {
         continue;
       }
-      plot(t, displayValue(series.vs[i]));
+      const value = series.vs[i];
+      if (!Number.isFinite(value)) {
+        continue;
+      }
+      plot(t, value);
     }
   }
 
@@ -300,8 +334,8 @@ export function drawChart(canvas: HTMLCanvasElement, options: ChartOptions): voi
     for (const series of options.series) {
       const from = Math.max(0, series.from ?? 0);
       for (let i = from; i < series.ts.length; i += 1) {
-        if (Number.isFinite(series.ts[i])) {
-          include(displayValue(series.vs[i]));
+        if (Number.isFinite(series.ts[i]) && Number.isFinite(series.vs[i])) {
+          include(series.vs[i]);
         }
       }
     }
@@ -453,7 +487,7 @@ export function drawChart(canvas: HTMLCanvasElement, options: ChartOptions): voi
   ctx.restore();
 
   // ---- empty state -------------------------------------------------------
-  const hasData = options.series.some((series) => series.ts.length - Math.max(0, series.from ?? 0) >= 2);
+  const hasData = options.series.some((series) => finiteCount(series, Math.max(0, series.from ?? 0)) >= 2);
   if (!hasData && options.emptyText) {
     ctx.fillStyle = style.textColor;
     ctx.globalAlpha = 0.65;

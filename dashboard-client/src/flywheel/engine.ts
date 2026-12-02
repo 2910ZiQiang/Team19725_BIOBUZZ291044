@@ -95,31 +95,27 @@ class FlywheelEngine {
       if (flatSide !== null && flatSide !== this.flatSide) {
         this.flatSide = flatSide;
       }
-      // A packet without a single flywheel caption means the telemetry stream is
-      // not publishing flywheels (idle loop, stopped opmode, another opmode):
-      // keep the last known values instead of appending a fake zero dip.
-      let publishesFlywheel = false;
+      // To save bandwidth the robot may skip flywheel captions on selected
+      // frames. A side is only appended when its own captions are present:
+      // appending a NaN row instead would make the curves dive to zero, and the
+      // event detector would lose its frame clock.
+      let appended = false;
       for (const side of SIDE_ORDER) {
         const keys = resolveKeys(data, side, this.flatSide);
-        if (keys.target !== undefined || keys.current !== undefined) {
-          publishesFlywheel = true;
-          break;
+        if (keys.target === undefined && keys.current === undefined) {
+          continue;
         }
-      }
-      if (!publishesFlywheel) {
-        continue;
-      }
-      for (const side of SIDE_ORDER) {
-        const keys = resolveKeys(data, side, this.flatSide);
-        if (keys.target !== undefined || keys.current !== undefined) {
-          const hint = this.keyHints[side];
-          if (hint.target !== keys.target || hint.current !== keys.current || hint.duty !== keys.duty) {
-            this.keyHints[side] = keys;
-          }
+        const hint = this.keyHints[side];
+        if (hint.target !== keys.target || hint.current !== keys.current || hint.duty !== keys.duty) {
+          this.keyHints[side] = keys;
         }
         const target = parseNumber(keys.target !== undefined ? data[keys.target] : undefined);
         const current = parseNumber(keys.current !== undefined ? data[keys.current] : undefined);
         const duty = parseNumber(keys.duty !== undefined ? data[keys.duty] : undefined);
+        if (!Number.isFinite(target) && !Number.isFinite(current)) {
+          // captions are present but empty on this frame
+          continue;
+        }
         const series = this.series[side];
         series.t.push(t);
         series.target.push(target);
@@ -129,6 +125,10 @@ class FlywheelEngine {
           this.activeIndex[side] = series.t.length - 1;
         }
         this.detectors[side].push(t, target, current, duty);
+        appended = true;
+      }
+      if (!appended) {
+        continue;
       }
       this.lastT = t;
       changed = true;

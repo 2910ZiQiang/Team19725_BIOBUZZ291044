@@ -45,6 +45,19 @@
   `FlywheelRun` 已自动发布该键。没有该键时默认算作大飞轮。
 - 小飞轮的扁平键（`Small target (tick/s)` 等）来自 `FlywheelTest`，两个飞轮会同时出图。
 
+### 选择性发帧（省带宽）也不会画出假 0
+
+为了减少 telemetry 发送量，机器人可以在部分帧里不发飞轮速度 / 目标这些键。页面按下面的规则处理：
+
+- **每一侧单独判断**：某个包里只有大飞轮的键，就只给大飞轮记一个样本，小飞轮的曲线保持上一次的值；
+  不再用「整包有没有飞轮键」一刀切，缺键也不会写成 0。
+- **键存在但值为空**的帧同样跳过，不写样本。
+- 曲线遇到空洞：间隔 ≤ `GAP_CONNECT_MS`（500 ms）用两点连线跨过去，间隔更大就断开不连，
+  避免把一段没数据的空白画成一条斜线。
+- 事件检测的稳定 / 回速判定改成按**时间**（`SETTLE_MS` / `ARM_MS` / `RECOVER_MS` = 200 ms），
+  不再数「连续 N 帧」；丢帧后帧数会变少，按帧数判定会永远凑不够。
+  两个样本间隔超过 `SAMPLE_GAP_MS`（400 ms）时，正在计时的稳定 / 回速重新开始计。
+
 ## 事件判定规则
 
 规则照搬 `tools/tuning/analyze_launch_events.py`，参数在 `src/flywheel/constants.ts` 里改：
@@ -55,13 +68,14 @@
 | `TARGET_BAND` | 2% | 稳态容差带（掉速判定 / 回速判定都用它） |
 | `TARGET_QUANT_STEP` | 20 tick/s | 转速量化步长，防止小目标时带宽过窄 |
 | `DROP_DELTA_ABS` / `DROP_DELTA_FRAC` | 100 / 6% | 掉速触发：`目标 - 当前 > max(100, 6%·目标)` |
-| `SETTLE_FRAMES` / `RECOVER_FRAMES` | 10 帧（约 0.2 s @20 ms） | 连续 10 帧进带才算稳定 / 回速 |
-| `ARM_FRAMES` / `ARM_MIN_MS` | 10 帧 / 250 ms | 先稳定才允许触发掉速（避免起速阶段的假掉速） |
+| `SETTLE_MS` / `RECOVER_MS` | 200 ms | 连续 200 ms 进带才算稳定 / 回速（按时间不按帧，丢帧也不受影响） |
+| `ARM_MS` / `ARM_MIN_MS` | 200 ms / 250 ms | 先稳定才允许触发掉速（避免起速阶段的假掉速） |
+| `SAMPLE_GAP_MS` | 400 ms | 两个样本间隔超过它就重新计时，防止长空洞被当成「一直在带内」 |
 | `STEP_THRESHOLD` | 500 tick/s | 目标阶跃 ≥ 它才算一次起速事件 |
 
 - **起速**：目标从 0 抬到 ≥ 500（`0 → 运转`），或从已有转速再抬 ≥ 500（`运转 → 更高`，包含「还没稳就再抬」的合并情况）。
-  事件在连续 10 帧进带后结束（记为「起速 t s」），超过 8 s 没稳也收尾（记为「未稳定」）。
-- **掉速**：稳态段内误差超过触发阈值开始，连续 10 帧回到 2% 带内结束；记录跌深、回速时间、峰值 duty、超调。
+  事件在连续 200 ms 进带后结束（记为「起速 t s」），超过 8 s 没稳也收尾（记为「未稳定」）。
+- **掉速**：稳态段内误差超过触发阈值开始，连续 200 ms 回到 2% 带内结束；记录跌深、回速时间、峰值 duty、超调。
 - 目标一变就丢弃尚未回速的掉速事件（和 python 脚本一致：只统计完整掉速）。
 - 事件图只采该目标段的样本，目标切换后立即收尾，避免把下一段的上升算成「超调」。
 
@@ -123,7 +137,7 @@ adb install -r TeamCode\build\outputs\apk\debug\TeamCode-debug.apk
 | 文件 | 作用 |
 | --- | --- |
 | `src/components/views/flywheel/FlywheelLayout.tsx` | 预设的 4 行布局，唯一挂载 `useFlywheelIngest()` 的地方 |
-| `.../FlywheelVelocityView.tsx` | 1 s 滚动窗口（复用 Dashboard 的 GraphCanvas） |
+| `.../FlywheelVelocityView.tsx` | 1 s 滚动窗口（自绘 canvas，时间轴跟数据走） |
 | `.../FlywheelFullView.tsx` | 全时间图（自绘 canvas） |
 | `.../FlywheelEventArea.tsx` | 事件区：卡片网格、更早事件、清空 |
 | `.../FlywheelEventTile.tsx` | 单张静态事件卡片 |

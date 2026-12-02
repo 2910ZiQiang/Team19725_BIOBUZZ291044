@@ -1,15 +1,16 @@
 import {
-  ARM_FRAMES,
   ARM_MIN_MS,
+  ARM_MS,
   DROP_DELTA_ABS,
   DROP_DELTA_FRAC,
   MIN_TARGET,
   OVERSHOOT_WINDOW_MS,
   POST_MS,
   PRE_MS,
-  RECOVER_FRAMES,
+  RECOVER_MS,
   SAMPLES_RETENTION_MS,
-  SETTLE_FRAMES,
+  SAMPLE_GAP_MS,
+  SETTLE_MS,
   SPINUP_POST_MS,
   SPINUP_TIMEOUT_MS,
   STEP_THRESHOLD,
@@ -22,7 +23,8 @@ type SpinupState = {
   startT: number;
   from: number;
   to: number;
-  settleRun: number;
+  /** start of the current run inside the band (NaN = not inside) */
+  settleFrom: number;
 };
 
 type DropState = {
@@ -31,7 +33,8 @@ type DropState = {
   band: number;
   delta: number;
   vmin: number;
-  recoverRun: number;
+  /** start of the current run inside the band (NaN = not inside) */
+  recoverFrom: number;
 };
 
 type PendingEvent = {
@@ -80,8 +83,11 @@ export class EventDetector {
   /** true once the current constant target segment is settled (drop may fire) */
   private armed = false;
 
-  /** consecutive frames inside 2x band while arming */
-  private inBandRun = 0;
+  /** start of the current run inside 2x band while arming (NaN = not inside) */
+  private inBandFrom = Number.NaN;
+
+  /** timestamp of the last accepted sample (holes longer than SAMPLE_GAP_MS break a dwell run) */
+  private lastSampleT = Number.NaN;
 
   private counter = 0;
 
@@ -100,7 +106,8 @@ export class EventDetector {
     this.spinup = null;
     this.drop = null;
     this.armed = false;
-    this.inBandRun = 0;
+    this.inBandFrom = Number.NaN;
+    this.lastSampleT = Number.NaN;
   }
 
   /** Feeds one telemetry sample; samples with missing values are ignored. */
@@ -108,6 +115,19 @@ export class EventDetector {
     if (!Number.isFinite(t) || !Number.isFinite(target) || !Number.isFinite(current)) {
       return;
     }
+    // A hole in the stream (dropped captions / lost packets) must not be
+    // counted as time spent inside a band, otherwise a long gap would settle a
+    // spin-up that never actually settled.
+    if (Number.isFinite(this.lastSampleT) && t - this.lastSampleT > SAMPLE_GAP_MS) {
+      this.inBandFrom = Number.NaN;
+      if (this.spinup) {
+        this.spinup.settleFrom = Number.NaN;
+      }
+      if (this.drop) {
+        this.drop.recoverFrom = Number.NaN;
+      }
+    }
+    this.lastSampleT = t;
     const sample: Sample = {
       t,
       target,
@@ -147,7 +167,7 @@ export class EventDetector {
     if (this.spinup && target >= previous) {
       // the spin-up target was raised again -> same spin-up event, new target
       this.spinup.to = target;
-      this.spinup.settleRun = 0;
+      this.spinup.settleFrom = Number.NaN;
     } else if (this.spinup) {
       this.finishSpinup(t, false);
     }
@@ -155,7 +175,7 @@ export class EventDetector {
     this.segTarget = target;
     this.segStartT = t;
     this.armed = false;
-    this.inBandRun = 0;
+    this.inBandFrom = Number.NaN;
 
     if (this.spinup === null && target >= MIN_TARGET && target - previous >= STEP_THRESHOLD) {
       this.beginSpinup(t, previous, target);
@@ -168,12 +188,16 @@ export class EventDetector {
     const error = target - current;
 
     if (this.spinup) {
+      // dwell is measured in TIME: a skipped caption must not make the
+      // "N consecutive frames" condition impossible to reach
       if (Math.abs(error) <= band) {
-        this.spinup.settleRun += 1;
+        if (!Number.isFinite(this.spinup.settleFrom)) {
+          this.spinup.settleFrom = t;
+        }
       } else {
-        this.spinup.settleRun = 0;
+        this.spinup.settleFrom = Number.NaN;
       }
-      if (this.spinup.settleRun >= SETTLE_FRAMES) {
+      if (Number.isFinite(this.spinup.settleFrom) && t - this.spinup.settleFrom >= SETTLE_MS) {
         this.finishSpinup(t, true);
       } else if (t - this.spinup.startT >= SPINUP_TIMEOUT_MS) {
         this.finishSpinup(t, false);
@@ -182,17 +206,24 @@ export class EventDetector {
 
     if (target < MIN_TARGET) {
       this.armed = false;
-      this.inBandRun = 0;
+      this.inBandFrom = Number.NaN;
       return;
     }
 
     if (this.drop === null) {
       if (Math.abs(error) <= 2 * band) {
-        this.inBandRun += 1;
+        if (!Number.isFinite(this.inBandFrom)) {
+          this.inBandFrom = t;
+        }
       } else {
-        this.inBandRun = 0;
+        this.inBandFrom = Number.NaN;
       }
-      if (!this.armed && this.inBandRun >= ARM_FRAMES && t - this.segStartT >= ARM_MIN_MS) {
+      if (
+        !this.armed &&
+        Number.isFinite(this.inBandFrom) &&
+        t - this.inBandFrom >= ARM_MS &&
+        t - this.segStartT >= ARM_MIN_MS
+      ) {
         this.armed = true;
       }
       if (!this.armed || this.spinup !== null) {
@@ -207,17 +238,19 @@ export class EventDetector {
     // drop in progress: track the bottom and wait for the recovery band
     this.drop.vmin = Math.min(this.drop.vmin, current);
     if (Math.abs(error) <= band) {
-      this.drop.recoverRun += 1;
+      if (!Number.isFinite(this.drop.recoverFrom)) {
+        this.drop.recoverFrom = t;
+      }
     } else {
-      this.drop.recoverRun = 0;
+      this.drop.recoverFrom = Number.NaN;
     }
-    if (this.drop.recoverRun >= RECOVER_FRAMES) {
+    if (Number.isFinite(this.drop.recoverFrom) && t - this.drop.recoverFrom >= RECOVER_MS) {
       this.finishDrop(t);
     }
   }
 
   private beginSpinup(t: number, from: number, to: number): void {
-    this.spinup = { startT: t, from, to, settleRun: 0 };
+    this.spinup = { startT: t, from, to, settleFrom: Number.NaN };
   }
 
   private finishSpinup(t: number, settled: boolean): void {
@@ -245,7 +278,7 @@ export class EventDetector {
       band,
       delta,
       vmin: current,
-      recoverRun: 0,
+      recoverFrom: Number.NaN,
     };
   }
 
@@ -256,7 +289,7 @@ export class EventDetector {
     }
     this.drop = null;
     this.armed = false;
-    this.inBandRun = 0;
+    this.inBandFrom = Number.NaN;
     const event = this.createEvent({
       kind: 'drop',
       tStart: drop.startT,

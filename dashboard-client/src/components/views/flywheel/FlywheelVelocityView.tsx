@@ -163,9 +163,9 @@ function FlywheelLiveChart({
  *
  * The data comes from the shared engine and the window ends at the newest
  * sample, so the graph keeps its last second when the opmode stops or the
- * robot disconnects. A missing caption is still drawn as 0 (Test preset
- * contract); a packet without any flywheel caption is ignored instead of being
- * plotted as a fake zero dip.
+ * robot disconnects. A frame whose flywheel caption was skipped is never
+ * plotted: the curve keeps its last real value (or breaks across a long hole)
+ * instead of diving to zero.
  */
 function FlywheelVelocityView(props: FlywheelVelocityViewProps) {
   return (
