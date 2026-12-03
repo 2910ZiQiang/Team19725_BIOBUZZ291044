@@ -20,7 +20,6 @@ import org.firstinspires.ftc.teamcode.Processors.VisionLocalizer.MT1Localizer;
 import org.firstinspires.ftc.teamcode.RoadRunner.Drawing;
 import org.firstinspires.ftc.teamcode.utility.ActionRunner;
 import org.firstinspires.ftc.teamcode.utility.AimGeometry;
-import org.firstinspires.ftc.teamcode.utility.Algebra.LinearStatistics;
 import org.firstinspires.ftc.teamcode.utility.Vector2D;
 
 import java.util.ArrayList;
@@ -32,11 +31,12 @@ import java.util.Locale;
  *
  * <p>操作手手动驾驶底盘、手动控制集球器与炮台，按不同射程/仰角/飞轮转速逐发打门；
  * 每次扳机释放（上升沿）自动记录「位姿 + 射程 + 指令/实际转速 + 仰角 + 瞄准偏差 + 是否已稳定」，
- * 随后用主控按键把某发标记为「命中」。程序对命中样本做一元线性回归
- * {@code speed = slope·range + intercept}，区间由实测射程两侧外扩得到，
- * 最终以 telemetry（FTC Dashboard Logging）输出建议值。
+ * 随后用主控按键把某发标记为「命中」。
  *
- * <p>本程序<b>不</b>写回 {@code Shooter} 的静态参数：结果需人工抄回静态块。
+ * <p><b>回归在程序外完成</b>：程序不做拟合，只把记录逐条打到 telemetry（可导出 CSV）；
+ * 在 Excel/Python 中拟合 {@code speed = speedSlope·range + speedIntercept} 后，
+ * 把系数填入 Dashboard 的 {@link #speedSlopeBig}/{@link #speedInterceptBig} 等输入项，
+ * 由 GP1.dpad_up 装填。本程序<b>不</b>写回 {@code Shooter} 静态参数。
  *
  * <p><b>主控（gamepad1）</b>
  * <ul>
@@ -57,8 +57,8 @@ import java.util.Locale;
  *       (tick/s)，下发前按各自 {@code speedMax} 钳制</li>
  *   <li>GP1 十字键下（{@code dpad_down}，按住） → 同时释放大球与小球扳机
  *       （启动后需先松开一次才允许发射）；每次上升沿两个发射器各记一发</li>
- *   <li>GP1 十字键上（{@code dpad_up}，按下） → 按「当前模型」把两路飞轮目标转速与仰角
- *       设为当前射程下的计算结果（写入 Dashboard 的四个输入项，可再手动微调）</li>
+ *   <li>GP1 十字键上（{@code dpad_up}，按下） → 按 Dashboard 手工填入的模型系数，
+ *       把两路飞轮目标转速设为当前射程下的计算结果（写入 {@link #targetSpeedBig}/{@link #targetSpeedSmall}）</li>
  *   <li>GP1 十字键左（{@code dpad_left}，按下） → 切换炮台：保持 0° ⇄ 指向球门</li>
  * </ul>
  * 炮台平转由 GP1 十字键左切换两种模式：<b>保持 0°</b>（相对车头朝正前方，默认）与
@@ -76,7 +76,7 @@ import java.util.Locale;
  * 用均值覆盖当前定位；采样窗口内没有有效帧时提示重按 A，不进入打点主循环。
  *
  * <p><b>现场流程</b>：Dashboard → Logging → Start → 按 A 做视觉校准 → 打点 → Stop → 导出 CSV；
- * 同时检查 Driver Station 上的 {@code >>>} 建议行，按格式抄回 {@code Shooter} 静态块。
+ * 在程序外拟合后把系数填回 Dashboard，再按 dpad_up 验证装填（可选写回 {@code Shooter} 静态块）。
  *
  * <p><b>定位可视化</b>：主循环每帧向 Dashboard 的 Field 视图发送一个位姿包，画出当前融合位姿
  * （{@link RobotPosition#getPose2d()} 半径 9 in 的圆 + 朝向箭头），用于核对标定过程中机器人
@@ -91,10 +91,21 @@ public class AimModelCalibrationTuner extends LinearOpMode {
     /** 球门与定位 pipeline 使用的颜色；<b>改动后需重新 Init</b>（Chassis 在 init 阶段读取） */
     public static TeamColor teamColor = TeamColor.RED;
 
-    /** 样本参与回归的最大瞄准偏差（度）；超过视为"没瞄准"，不参与回归 */
-    public static double aimToleranceDeg = 2.0;
-    /** true = 只接受发射瞬间飞轮已稳定（{@code Shooter.isReady()}）的样本 */
-    public static boolean requireSettled = true;
+    /**
+     * 外部分析后手工填入的转速模型（大球）：{@code speed = speedSlope * range + speedIntercept}，
+     * 射程先钳到 [{@code minRange}, {@code maxRange}]。由 GP1.dpad_up 装填到
+     * {@link #targetSpeedBig}；{@code speedSlope <= 0} 视为未填、不装填。
+     */
+    public static double speedSlopeBig = 0.0;
+    public static double speedInterceptBig = 0.0;
+    public static double minRangeBig = 0.0;
+    public static double maxRangeBig = 200.0;
+
+    /** 外部分析后手工填入的转速模型（小球），语义同大球。 */
+    public static double speedSlopeSmall = 0.0;
+    public static double speedInterceptSmall = 0.0;
+    public static double minRangeSmall = 0.0;
+    public static double maxRangeSmall = 200.0;
 
     /**
      * 本次标定的唯一仰角（俯仰舵机位置 [0,1]），<b>须在 init 前于 Dashboard 设定</b>：
@@ -109,18 +120,19 @@ public class AimModelCalibrationTuner extends LinearOpMode {
     /** 校准前手动平转：GP1 左摇杆 X 满偏对应的角速度（度/秒），与 FullTest 一致 */
     public static double maxYawRateDegPerSec = 120.0;
 
-    /** 俯仰舵机位置匹配到现有档位的容差（舵机单位） */
-    public static double pitchMatchTol = 0.02;
+    /**
+     * 校准阶段主循环周期（毫秒）。校准循环里每帧都会 {@code RobotPosition.update()}
+     * （读 Limelight）、下发底盘/炮台零指令并 {@code telemetry.update()}；不节流时
+     * 会以 CPU 满载速率运行，可能压垮 Limelight 的 USB/网络轮询导致视觉冻结。
+     * 20 ms≈50 Hz 足够，且显著降低总线压力。
+     */
+    private static final int LOOP_PERIOD_MS = 20;
 
     /** 大球飞轮目标转速 (tick/s)，Dashboard 直接输入；下发前按 speedMax 钳制 */
     public static int targetSpeedBig = 0;
     /** 小球飞轮目标转速 (tick/s)，Dashboard 直接输入；下发前按 speedMax 钳制 */
     public static int targetSpeedSmall = 0;
 
-    /** 拟合所需最小射程跨度（英寸） */
-    public static double minSpanIn = 8.0;
-    /** 首/末档边界向观测极值外扩的裕量（英寸） */
-    public static double edgeMarginIn = 5.0;
     /** 每个发射器保留的最大样本数（超出丢最旧） */
     public static int maxShotsKept = 60;
 
@@ -157,7 +169,7 @@ public class AimModelCalibrationTuner extends LinearOpMode {
     private boolean fireArmed = false;
 
     @Override
-    public void runOpMode() {
+    public void runOpMode() throws InterruptedException {
         telemetry = new MultipleTelemetry(telemetry, FtcDashboard.getInstance().getTelemetry());
 
         ActionRunner actionRunner = new ActionRunner();
@@ -173,7 +185,7 @@ public class AimModelCalibrationTuner extends LinearOpMode {
         telemetry.addLine("A (after start): forced 2 s vision calibration");
         telemetry.addLine("GP1: drive | LB/RB eat/output | A/B mark HIT big/small | X vision recalibrate | Y undo");
         telemetry.addLine("GP1 dpad_down (hold): fire both triggers (forces feed)");
-        telemetry.addLine("GP1 dpad_up: load speed/pitch from current model at this range");
+        telemetry.addLine("GP1 dpad_up: load speed from Dashboard model coefficients");
         telemetry.addLine("GP1 dpad_left: toggle turret 0 deg <-> point at goal");
         telemetry.addLine("Pre-calibration: GP1 left stick X rotates turret (hold = stay)");
         telemetry.addLine("Press A: calibrate pose AND zero turret at current position");
@@ -221,9 +233,7 @@ public class AimModelCalibrationTuner extends LinearOpMode {
             // ---- DPAD_UP：把飞轮目标转速设为「当前模型」在该射程下的计算结果 ----
             // 仰角已由 measurePitch 固定，模型只剩一个档位；样本不足时不做任何改动
             if (gamepad1.dpad_up && !lastDpadUp) {
-                // 只在该上升沿重算一次模型，避免每帧多跑两遍回归
-                applyModelTargets(fitBands(shotsBig, Shooter.BIG_PARAMS, measurePitchPos),
-                        fitBands(shotsSmall, Shooter.SMALL_PARAMS, measurePitchPos), pose, goalPose());
+                applyModelTargets(pose, goalPose());
             }
             lastDpadUp = gamepad1.dpad_up;
 
@@ -293,19 +303,9 @@ public class AimModelCalibrationTuner extends LinearOpMode {
             lastY = gamepad1.y;
             lastX = gamepad1.x;
 
-            // ---- 回归（单一仰角，n 很小，每帧重算开销可忽略）----
-            BandFit[] fitsBig = fitBands(shotsBig, Shooter.BIG_PARAMS, measurePitchPos);
-            BandFit[] fitsSmall = fitBands(shotsSmall, Shooter.SMALL_PARAMS, measurePitchPos);
-
-            // ---- 遥测：定位 / 视觉 / 两路发射器 / 样本 / 模型 ----
+            // ---- 遥测：运行状态 + 已记录的发射参数（回归在程序外完成）----
             telemetry.addLine("--- AimModelCalibration (team " + teamColor + ") ---");
             emitStatus(pose);
-            emitLastShot("Big", shotsBig);
-            emitLastShot("Small", shotsSmall);
-            emitBandFits("big", fitsBig);
-            emitBandFits("small", fitsSmall);
-            addSuggestionLines("BIG", fitsBig);
-            addSuggestionLines("SMALL", fitsSmall);
             emitAllShots();
             telemetry.update();
 
@@ -333,15 +333,12 @@ public class AimModelCalibrationTuner extends LinearOpMode {
             FtcDashboard.getInstance().sendTelemetryPacket(packet);
         }
 
-        // ---- 结束：再算一次最终建议（不再访问硬件）----
+        // ---- 结束：停硬件，最后再打一次完整发射记录（供导出/抄录）----
         chassis.stop();
         chassis.update(0, 0, 0);
         turret.stop();
-        BandFit[] finalBig = fitBands(shotsBig, Shooter.BIG_PARAMS, measurePitchPos);
-        BandFit[] finalSmall = fitBands(shotsSmall, Shooter.SMALL_PARAMS, measurePitchPos);
         telemetry.addLine("========== FINAL ==========");
-        addSuggestionLines("BIG", finalBig);
-        addSuggestionLines("SMALL", finalSmall);
+        emitAllShots();
         telemetry.update();
     }
 
@@ -419,29 +416,30 @@ public class AimModelCalibrationTuner extends LinearOpMode {
     }
 
     /**
-     * 按「当前模型」装填两路飞轮目标转速（GP1.dpad_up 触发）。
+     * 按 Dashboard 手工填入的模型系数装填两路飞轮目标转速（GP1.dpad_up 触发）。
      *
      * <p>写入 {@link #targetSpeedBig} / {@link #targetSpeedSmall}（Dashboard 上可直接看到），
      * 可再手动微调。仰角由 {@link #measurePitch} 固定，不参与装填。
      */
-    private void applyModelTargets(BandFit[] fitsBig, BandFit[] fitsSmall,
-                                   Pose2d pose, Pose2d goal) {
-        applyModelTarget(true, fitsBig, rangeToGoal(true, pose, goal));
-        applyModelTarget(false, fitsSmall, rangeToGoal(false, pose, goal));
+    private void applyModelTargets(Pose2d pose, Pose2d goal) {
+        applyModelTarget(true, rangeToGoal(true, pose, goal));
+        applyModelTarget(false, rangeToGoal(false, pose, goal));
     }
 
     /**
-     * 单路装填：射程钳到本次标定模型的区间后用 {@code s = slope·R + intercept} 算转速。
-     *
-     * @param fits 该路的单档模型；样本不足（{@code valid == false}）时不装填
+     * 单路装填：射程钳到模型区间后用 {@code s = slope·R + intercept} 算转速。
+     * 模型系数由操作手在程序外拟合后填入 Dashboard；{@code slope <= 0} 视为未填、不装填。
      */
-    private void applyModelTarget(boolean big, BandFit[] fits, double range) {
-        BandFit band = bandFor(fits, range);
-        if (band == null || !band.valid) {
+    private void applyModelTarget(boolean big, double range) {
+        double slope = big ? speedSlopeBig : speedSlopeSmall;
+        if (!(slope > 0)) {
             return;
         }
-        double r = Math.max(band.minRange, Math.min(band.maxRange, range));
-        int speed = clamp((int) Math.round(band.slope * r + band.intercept),
+        double minRange = big ? minRangeBig : minRangeSmall;
+        double maxRange = big ? maxRangeBig : maxRangeSmall;
+        double intercept = big ? speedInterceptBig : speedInterceptSmall;
+        double r = Math.max(minRange, Math.min(maxRange, range));
+        int speed = clamp((int) Math.round(slope * r + intercept),
                 0, big ? Shooter.BIG_PARAMS.flywheel.speedMax
                         : Shooter.SMALL_PARAMS.flywheel.speedMax);
         if (big) {
@@ -449,33 +447,6 @@ public class AimModelCalibrationTuner extends LinearOpMode {
         } else {
             targetSpeedSmall = speed;
         }
-    }
-
-    /**
-     * 选覆盖该射程的档；都不覆盖时取区间距离最近的一档
-     * （与 {@code Shooter.selectPitchModel} 的兜底规则一致）。
-     *
-     * @return 选中的档；{@code fits} 为空时返回 {@code null}（无可用模型）
-     */
-    private static BandFit bandFor(BandFit[] fits, double range) {
-        BandFit best = null;
-        double bestDist = Double.POSITIVE_INFINITY;
-        for (BandFit f : fits) {
-            if (f == null) {
-                continue;
-            }
-            if (range >= f.minRange && range <= f.maxRange) {
-                return f;
-            }
-            double d = range < f.minRange
-                    ? f.minRange - range
-                    : range - f.maxRange;
-            if (d < bestDist) {
-                bestDist = d;
-                best = f;
-            }
-        }
-        return best;
     }
 
     /** @return {@link RobotPosition} 由 HIVE 状态解出的当前球门（炮台 GOAL 模式使用同一来源） */
@@ -541,112 +512,11 @@ public class AimModelCalibrationTuner extends LinearOpMode {
         }
     }
 
-    // ==================== 回归与边界推断 ====================
 
-    /** 单仰角标定的拟合结果与建议射程区间 */
-    private static final class BandFit {
-        final double pitchPos;
-        final boolean valid;
-        final int n;
-        final double slope;
-        final double intercept;
-        final double r2;
-        final double obsMin;
-        final double obsMax;
-        double minRange;
-        double maxRange;
-        String note;
-
-        BandFit(double pitchPos, boolean valid, int n, double slope, double intercept,
-                double r2, double obsMin, double obsMax, double minRange, double maxRange,
-                String note) {
-            this.pitchPos = pitchPos;
-            this.valid = valid;
-            this.n = n;
-            this.slope = slope;
-            this.intercept = intercept;
-            this.r2 = r2;
-            this.obsMin = obsMin;
-            this.obsMax = obsMax;
-            this.minRange = minRange;
-            this.maxRange = maxRange;
-            this.note = note;
-        }
-    }
-
-    /**
-     * 拟合本次标定仰角 {@code pitchPos} 下的转速模型（<b>只有一档</b>）。
-     *
-     * <p>样本筛选：命中、飞轮到位（{@link #requireSettled}）、瞄准偏差在容差内，
-     * 且该发的俯仰目标与 {@code pitchPos} 相差不超过 {@link #pitchMatchTol}。
-     * {@code Shooter.Params.pitchModels} 自带的 {@code pitchPos} 与射程区间
-     * <b>完全不参与</b> —— 区间由实测射程两侧各外扩 {@link #edgeMarginIn} 得到。
-     *
-     * @return 长度恒为 1 的数组；样本不足/跨度不够/斜率非正时 {@code valid == false}，
-     *         调用方不得据此装填发射参数
-     */
-    private static BandFit[] fitBands(List<ShotSample> samples, Shooter.Params params,
-                                      double pitchPos) {
-        LinearStatistics stats = new LinearStatistics();
-        int n = 0;
-        double obsMin = Double.POSITIVE_INFINITY;
-        double obsMax = Double.NEGATIVE_INFINITY;
-
-        for (ShotSample s : samples) {
-            if (!s.hit) {
-                continue;
-            }
-            if (requireSettled && !s.ready) {
-                continue;
-            }
-            if (Math.abs(s.aimErrorDeg) > aimToleranceDeg) {
-                continue;
-            }
-            if (Math.abs(s.pitch - pitchPos) > pitchMatchTol) {
-                continue;
-            }
-            stats.add(s.range, s.targetSpeed);
-            n++;
-            if (s.range < obsMin) {
-                obsMin = s.range;
-            }
-            if (s.range > obsMax) {
-                obsMax = s.range;
-            }
-        }
-
-        // 少于 2 点无法回归，给占位值（valid=false，不会被装填）
-        double slope = n >= 2 ? stats.weight() : 0.0;
-        double intercept = n >= 2 ? stats.bias() : 0.0;
-        double r2 = n >= 2 ? stats.calculateR2() : 0.0;
-        boolean valid = true;
-        String note = "";
-        if (n < 2) {
-            valid = false;
-            note = "样本不足(n<2)";
-        } else if (obsMax - obsMin < minSpanIn) {
-            valid = false;
-            note = "射程跨度不足";
-        } else if (slope <= 0) {
-            valid = false;
-            note = "斜率非正";
-        } else if (slope * obsMax + intercept > params.flywheel.speedMax) {
-            note = "末段将撞speedMax";
-        }
-
-        // 单档区间：实测射程极值各外扩 edgeMarginIn；无样本时退化为空区间
-        double minRange = n > 0 ? Math.max(0.0, obsMin - edgeMarginIn) : 0.0;
-        double maxRange = n > 0 ? obsMax + edgeMarginIn : 0.0;
-
-        return new BandFit[]{new BandFit(pitchPos, valid, n, slope, intercept, r2,
-                obsMin, obsMax, minRange, maxRange, note)};
-    }
 
     // ==================== 遥测 ====================
 
     private void emitStatus(Pose2d pose) {
-        Pose2d goal = goalPose();
-
         // ---- 定位与视觉结果 ----
         telemetry.addData("Pose", "%.1f, %.1f, %.1f deg",
                 pose.position.x, pose.position.y, Math.toDegrees(pose.heading.toDouble()));
@@ -666,8 +536,9 @@ public class AimModelCalibrationTuner extends LinearOpMode {
         telemetry.addData("Turret aim", turretAimAtGoal ? "GOAL" : "0 deg");
 
         // ---- 两路发射器：速度 / 功率 / 仰角 / 发射距离 ----
-        emitShooter("Big", turret.shooterBig, true, pose, goal);
-        emitShooter("Small", turret.shooterSmall, false, pose, goal);
+        Pose2d goal = goalPose();
+        emitShooter("shooterBig", turret.shooterBig, true, pose, goal);
+        emitShooter("shooterSmall", turret.shooterSmall, false, pose, goal);
 
         // ---- 已记录样本数 ----
         telemetry.addData("Shots big", "%d (%d hit)", shotsBig.size(), countHits(shotsBig));
@@ -681,40 +552,12 @@ public class AimModelCalibrationTuner extends LinearOpMode {
      * <b>目标舵机位置</b>；真实发射仰角还需另行标定 {@code alpha(pitchPos)} 映射。
      */
     private void emitShooter(String tag, Shooter shooter, boolean big, Pose2d pose, Pose2d goal) {
-        telemetry.addData(tag + " speed tgt/act", "%d / %.0f",
-                shooter.getTargetSpeed(), shooter.getVelocity());
         telemetry.addData(tag + " power / ready", "%.2f / %s",
                 shooter.getPower(), shooter.isReady() ? "RDY" : "-");
+        telemetry.addData(tag + " speed target (tick/s)", shooter.getTargetSpeed());
+        telemetry.addData(tag + " speed current (tick/s)", "%.0f", shooter.getVelocity());
         telemetry.addData(tag + " pitchPos", "%.3f", shooter.getTargetPitch());
         telemetry.addData(tag + " range", "%.1f", rangeToGoal(big, pose, goal));
-    }
-
-    /** 当前模型（本次仰角只有一档）：射程区间、回归式、样本数与 R² */
-    private void emitBandFits(String tag, BandFit[] fits) {
-        for (BandFit f : fits) {
-            String key = "Model " + tag;
-            if (f.n == 0) {
-                telemetry.addData(key, "p=%.3f  no samples", f.pitchPos);
-                continue;
-            }
-            telemetry.addData(key, "p=%.3f r=[%.1f, %.1f] s=%.2fR+%.1f n=%d R2=%.2f%s",
-                    f.pitchPos, f.minRange, f.maxRange,
-                    f.slope, f.intercept, f.n, f.r2,
-                    f.note.isEmpty() ? "" : " (" + f.note + ")");
-        }
-    }
-
-    /** 最近一发样本（每路一行） */
-    private void emitLastShot(String tag, List<ShotSample> shots) {
-        String key = "Last " + tag.toLowerCase(Locale.US);
-        if (shots.isEmpty()) {
-            telemetry.addData(key, "none");
-            return;
-        }
-        ShotSample s = shots.get(shots.size() - 1);
-        telemetry.addData(key, "r=%.1f v=%d/%.0f p=%.3f err=%.1f %s %s",
-                s.range, s.targetSpeed, s.actualSpeed, s.pitch, s.aimErrorDeg,
-                s.hit ? "HIT" : "MISS", s.ready ? "RDY" : "");
     }
 
     /**
@@ -743,24 +586,6 @@ public class AimModelCalibrationTuner extends LinearOpMode {
                     tag, i + 1, (s.timeMs - base) / 1000.0,
                     s.range, s.targetSpeed, s.actualSpeed, s.pitch, s.aimErrorDeg,
                     s.hit ? "HIT" : "MISS", s.ready ? "RDY" : "-", s.busV));
-        }
-    }
-
-    private void addSuggestionLines(String tag, BandFit[] fits) {
-        if (fits.length == 0) {
-            return;
-        }
-        for (BandFit f : fits) {
-            if (!f.valid) {
-                telemetry.addLine(String.format(Locale.US,
-                        ">>> %s_MODEL 未拟合（%s），n=%d", tag,
-                        f.note.isEmpty() ? "无有效样本" : f.note, f.n));
-                continue;
-            }
-            telemetry.addLine(String.format(Locale.US,
-                    ">>> %s_MODEL new PitchModel(%.3f, %.1f, %.1f, %.2f, %.1f)  n=%d R2=%.2f",
-                    tag, f.pitchPos, f.minRange, f.maxRange, f.slope, f.intercept,
-                    f.n, f.r2));
         }
     }
 
@@ -794,7 +619,7 @@ public class AimModelCalibrationTuner extends LinearOpMode {
                 + yc.getMeasuredYaw() * YawController.tickPerRad;
     }
 
-    private Pose2d calibrateViaVision() {
+    private Pose2d calibrateViaVision() throws InterruptedException {
         MT1Localizer mt1 = RobotPosition.getInstance().getFusionLocalizer().getMT1();
         List<Pose2d> samples = new ArrayList<>();
         boolean prevA = false;
@@ -826,6 +651,7 @@ public class AimModelCalibrationTuner extends LinearOpMode {
             }
             prevA = a;
             telemetry.update();
+            sleep(LOOP_PERIOD_MS);
         }
         // OpMode 被停止时才会执行到这里
         return resetPose();
@@ -840,7 +666,7 @@ public class AimModelCalibrationTuner extends LinearOpMode {
      * @return 位置算术平均 / 朝向圆周平均的位姿；采样窗口内无任何 HIVE 有效帧时返回
      *         {@code null}（调用方应保持原位姿）
      */
-    private Pose2d sampleVisionMean() {
+    private Pose2d sampleVisionMean() throws InterruptedException {
         return sampleVisionMean(false);
     }
 
@@ -850,7 +676,7 @@ public class AimModelCalibrationTuner extends LinearOpMode {
      * @param holdTurretZero true 时采样期间持续下发炮台 yaw=0（A 键“定位+炮台同时校准”，
      *                       调用前已就地零位）；GP1.X 中途重校时传 false
      */
-    private Pose2d sampleVisionMean(boolean holdTurretZero) {
+    private Pose2d sampleVisionMean(boolean holdTurretZero) throws InterruptedException {
         MT1Localizer mt1 = RobotPosition.getInstance().getFusionLocalizer().getMT1();
         List<Pose2d> samples = new ArrayList<>();
         long startMs = System.currentTimeMillis();
@@ -877,6 +703,7 @@ public class AimModelCalibrationTuner extends LinearOpMode {
                 break;
             }
             telemetry.update();
+            sleep(LOOP_PERIOD_MS);
         }
         return samples.isEmpty() ? null : computeMeanPose(samples);
     }

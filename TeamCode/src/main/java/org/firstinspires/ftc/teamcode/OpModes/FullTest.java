@@ -36,7 +36,7 @@ import java.util.List;
  *   <li>左摇杆 → 底盘平移；右摇杆 X → 底盘旋转</li>
  *   <li>LT / RT → 按住时车头指向该扳机对应的球门（红方 LT = AudienceDown、RT = AudienceUp）</li>
  *   <li>X → 切换无头模式；A → 重新做 2 秒视觉均值校准并重置定位（不回退 ResetPose）</li>
- *   <li>LB → 吃球；RB → 吐出；B → 清零球道计数</li>
+ *   <li>LB → 吃球；RB → 吐出；B → 清零球道计数；Y → 切换铲子抬起/放下</li>
  * </ul>
  *
  * <p><b>副控（gamepad2）</b>
@@ -139,7 +139,7 @@ public class FullTest extends LinearOpMode {
         telemetry.addLine("Left Stick: drive | Right Stick X: rotate");
         telemetry.addLine("LT / RT (hold): chassis aim DOWN / UP");
         telemetry.addLine("X: toggle no-head | A: vision recalibrate");
-        telemetry.addLine("LB: eat | RB: output | B: reset ball count");
+        telemetry.addLine("LB: eat | RB: output | B: reset ball count | Y: shovel up/down");
         telemetry.addLine("--- P2: 炮台（手动） ---");
         telemetry.addLine("LT / RT (hold): goal DOWN / UP");
         telemetry.addLine("X: cycle yaw mode REL / ABS / GOAL");
@@ -185,6 +185,15 @@ public class FullTest extends LinearOpMode {
 
             if (gamepad1.xWasReleased()) {
                 chassis.exchangeUseNoHeadMode();
+            }
+
+            // Y：切换铲子抬/放（当前为抬起则放下，否则抬起）
+            if (gamepad1.yWasPressed()) {
+                if (sweeper.isShovelUp()) {
+                    sweeper.setShovelDown();
+                } else {
+                    sweeper.setShovelUp();
+                }
             }
 
             // 任何时候松开 A：重新做一次 2 秒视觉均值校准并覆盖当前定位
