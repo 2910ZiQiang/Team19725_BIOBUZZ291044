@@ -9,13 +9,18 @@ import {
 import { EventDetector } from './detect';
 import { parseNumber, resolveFlatSide, resolveKeys } from './keys';
 import type { ResolvedKeys } from './keys';
-import type { FlywheelEvent, FlywheelSide } from './types';
+import type { DutyParts, FlywheelEvent, FlywheelSide } from './types';
 
 export type SideSeries = {
   t: number[];
   target: number[];
   current: number[];
   duty: number[];
+  /** duty composition (feed-forward + PID), NaN when the robot does not publish it */
+  dutyKs: number[];
+  dutyFf: number[];
+  dutyP: number[];
+  dutyI: number[];
 };
 
 export type FlywheelSummary = {
@@ -24,7 +29,16 @@ export type FlywheelSummary = {
 };
 
 function emptySeries(): SideSeries {
-  return { t: [], target: [], current: [], duty: [] };
+  return {
+    t: [],
+    target: [],
+    current: [],
+    duty: [],
+    dutyKs: [],
+    dutyFf: [],
+    dutyP: [],
+    dutyI: [],
+  };
 }
 
 /**
@@ -112,6 +126,12 @@ class FlywheelEngine {
         const target = parseNumber(keys.target !== undefined ? data[keys.target] : undefined);
         const current = parseNumber(keys.current !== undefined ? data[keys.current] : undefined);
         const duty = parseNumber(keys.duty !== undefined ? data[keys.duty] : undefined);
+        const parts: DutyParts = {
+          ks: parseNumber(keys.ks !== undefined ? data[keys.ks] : undefined),
+          ff: parseNumber(keys.ff !== undefined ? data[keys.ff] : undefined),
+          p: parseNumber(keys.p !== undefined ? data[keys.p] : undefined),
+          i: parseNumber(keys.i !== undefined ? data[keys.i] : undefined),
+        };
         if (!Number.isFinite(target) && !Number.isFinite(current)) {
           // captions are present but empty on this frame
           continue;
@@ -121,10 +141,14 @@ class FlywheelEngine {
         series.target.push(target);
         series.current.push(current);
         series.duty.push(duty);
+        series.dutyKs.push(parts.ks);
+        series.dutyFf.push(parts.ff);
+        series.dutyP.push(parts.p);
+        series.dutyI.push(parts.i);
         if (this.activeIndex[side] < 0 && Number.isFinite(target) && target > 0) {
           this.activeIndex[side] = series.t.length - 1;
         }
-        this.detectors[side].push(t, target, current, duty);
+        this.detectors[side].push(t, target, current, duty, parts);
         appended = true;
       }
       if (!appended) {
@@ -237,6 +261,10 @@ class FlywheelEngine {
         series.target.splice(0, count);
         series.current.splice(0, count);
         series.duty.splice(0, count);
+        series.dutyKs.splice(0, count);
+        series.dutyFf.splice(0, count);
+        series.dutyP.splice(0, count);
+        series.dutyI.splice(0, count);
         if (this.activeIndex[side] >= 0) {
           this.activeIndex[side] = Math.max(-1, this.activeIndex[side] - count);
         }

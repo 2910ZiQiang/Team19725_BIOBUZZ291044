@@ -17,7 +17,7 @@ import {
   TARGET_BAND,
   TARGET_QUANT_STEP,
 } from './constants';
-import type { FlywheelEvent, FlywheelSide, Sample } from './types';
+import type { DutyParts, FlywheelEvent, FlywheelSide, Sample } from './types';
 
 type SpinupState = {
   startT: number;
@@ -111,7 +111,7 @@ export class EventDetector {
   }
 
   /** Feeds one telemetry sample; samples with missing values are ignored. */
-  push(t: number, target: number, current: number, duty: number): void {
+  push(t: number, target: number, current: number, duty: number, parts?: DutyParts): void {
     if (!Number.isFinite(t) || !Number.isFinite(target) || !Number.isFinite(current)) {
       return;
     }
@@ -133,6 +133,10 @@ export class EventDetector {
       target,
       current,
       duty: Number.isFinite(duty) ? duty : Number.NaN,
+      dutyKs: parts !== undefined && Number.isFinite(parts.ks) ? parts.ks : Number.NaN,
+      dutyFf: parts !== undefined && Number.isFinite(parts.ff) ? parts.ff : Number.NaN,
+      dutyP: parts !== undefined && Number.isFinite(parts.p) ? parts.p : Number.NaN,
+      dutyI: parts !== undefined && Number.isFinite(parts.i) ? parts.i : Number.NaN,
     };
     this.samples.push(sample);
     this.prune(t);

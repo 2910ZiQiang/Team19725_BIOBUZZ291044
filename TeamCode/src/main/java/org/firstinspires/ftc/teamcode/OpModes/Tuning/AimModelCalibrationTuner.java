@@ -825,6 +825,7 @@ public class AimModelCalibrationTuner extends LinearOpMode {
                 telemetry.addLine("No valid samples, press A to retry");
             }
             prevA = a;
+            turret.setTelemetry();
             telemetry.update();
         }
         // OpMode 被停止时才会执行到这里
@@ -876,6 +877,7 @@ public class AimModelCalibrationTuner extends LinearOpMode {
             if (elapsed >= CALIB_DURATION_MS) {
                 break;
             }
+            turret.setTelemetry();
             telemetry.update();
         }
         return samples.isEmpty() ? null : computeMeanPose(samples);

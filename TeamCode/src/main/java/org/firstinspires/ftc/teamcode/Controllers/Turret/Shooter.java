@@ -657,6 +657,13 @@ public class Shooter {
         telemetry.addData(name + " speed target (tick/s)", targetSpeed);
         telemetry.addData(name + " speed current (tick/s)", "%.0f", cachedVelocity);
         telemetry.addData(name + " power", "%.4f", power);
+        // 占空比分解（前馈 + PID 各项）常驻上报：Dashboard 飞轮看板要用它反算
+        // duty 的组成（见 FTC_Format.md「飞轮遥测规范」）。四项之和 = 未限幅前的
+        // 计算输出，power 是限幅后的实际下发值。
+        telemetry.addData(name + " duty kS", "%.4f", calculator.getKSTerm());
+        telemetry.addData(name + " duty FF", "%.4f", calculator.getFfTerm());
+        telemetry.addData(name + " duty P", "%.4f", calculator.getPTerm());
+        telemetry.addData(name + " duty I", "%.4f", calculator.getITerm());
         telemetry.addData(name + " pitch", "%.3f", targetPitch);
         telemetry.addData(name + " trigger released", triggerReleased);
         telemetry.addData(name + " ready", isReady());
@@ -670,10 +677,12 @@ public class Shooter {
             telemetry.addData(name + " settled", calculator.isSettled());
             telemetry.addData(name + " vScale", "%.3f", calculator.getVScale());
             telemetry.addData(name + " vBus filt (V)", "%.2f", calculator.getBusVoltageFiltered());
-            telemetry.addData(name + " kS term", "%.4f", calculator.getKSTerm());
-            telemetry.addData(name + " FF term", "%.4f", calculator.getFfTerm());
-            telemetry.addData(name + " P term", "%.4f", calculator.getPTerm());
-            telemetry.addData(name + " I term", "%.4f", calculator.getITerm());
+            if (calculator.isBusFastActive()) {
+                telemetry.addData(name + " vBus fast (V)", "%.2f", calculator.getBusVoltageFast());
+                telemetry.addData(name + " vBus for s (V)", "%.2f", calculator.getBusVoltageForScale());
+            }
+            // 四项分解已移到上面的常驻段（duty kS / FF / P / I），这里不再重复
+            // 上报同名数据，避免 telemetry 包体积翻倍。
             telemetry.addData(name + " kp*step", "%.4f", calculator.getKpQuantization());
             telemetry.addData(name + " current (A)", "%.2f", getCurrent());
         }

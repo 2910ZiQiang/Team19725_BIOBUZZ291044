@@ -12,6 +12,29 @@ export type Sample = {
   current: number;
   /** motor power (0..1), NaN when not published */
   duty: number;
+  /** duty composition: static friction feed-forward term (NaN when not published) */
+  dutyKs: number;
+  /** duty composition: velocity feed-forward term */
+  dutyFf: number;
+  /** duty composition: proportional term */
+  dutyP: number;
+  /** duty composition: integral term */
+  dutyI: number;
+};
+
+/** Duty composition of one sample (feed-forward + PID), NaN when not published. */
+export type DutyParts = {
+  ks: number;
+  ff: number;
+  p: number;
+  i: number;
+};
+
+export const EMPTY_DUTY_PARTS: DutyParts = {
+  ks: Number.NaN,
+  ff: Number.NaN,
+  p: Number.NaN,
+  i: Number.NaN,
 };
 
 /**

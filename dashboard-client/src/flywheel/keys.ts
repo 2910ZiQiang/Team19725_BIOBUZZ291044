@@ -1,10 +1,14 @@
-import { FLAT_KEYS, FLAT_SIDE_HINT_KEYS, KEY_CANDIDATES } from './constants';
+import { FLAT_DUTY_KEYS, FLAT_KEYS, FLAT_SIDE_HINT_KEYS, KEY_CANDIDATES } from './constants';
 import type { FlywheelSide } from './types';
 
 export type ResolvedKeys = {
   target?: string;
   current?: string;
   duty?: string;
+  ks?: string;
+  ff?: string;
+  p?: string;
+  i?: string;
 };
 
 /** Returns the first candidate caption that is actually present in a packet. */
@@ -54,6 +58,10 @@ export function resolveKeys(
     target: firstPresent(data, candidates.target),
     current: firstPresent(data, candidates.current),
     duty: firstPresent(data, candidates.duty),
+    ks: firstPresent(data, candidates.ks),
+    ff: firstPresent(data, candidates.ff),
+    p: firstPresent(data, candidates.p),
+    i: firstPresent(data, candidates.i),
   };
   if (device.target !== undefined || device.current !== undefined) {
     return device;
@@ -66,6 +74,10 @@ export function resolveKeys(
       target: FLAT_KEYS.target in data ? FLAT_KEYS.target : undefined,
       current: FLAT_KEYS.current in data ? FLAT_KEYS.current : undefined,
       duty: FLAT_KEYS.duty in data ? FLAT_KEYS.duty : undefined,
+      ks: FLAT_DUTY_KEYS.ks in data ? FLAT_DUTY_KEYS.ks : undefined,
+      ff: FLAT_DUTY_KEYS.ff in data ? FLAT_DUTY_KEYS.ff : undefined,
+      p: FLAT_DUTY_KEYS.p in data ? FLAT_DUTY_KEYS.p : undefined,
+      i: FLAT_DUTY_KEYS.i in data ? FLAT_DUTY_KEYS.i : undefined,
     };
   }
   return device;

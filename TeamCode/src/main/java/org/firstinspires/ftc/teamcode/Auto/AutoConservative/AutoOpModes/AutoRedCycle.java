@@ -181,6 +181,7 @@ public class AutoRedCycle extends LinearOpMode {
             telemetry.addData("x", pose.position.x);
             telemetry.addData("y", pose.position.y);
             telemetry.addData("heading(deg)", Math.toDegrees(pose.heading.toDouble()));
+            turret.setTelemetry();
             telemetry.update();
         }
 
