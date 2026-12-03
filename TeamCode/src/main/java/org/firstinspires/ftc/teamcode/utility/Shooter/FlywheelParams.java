@@ -179,14 +179,14 @@ public class FlywheelParams {
     static {
         // ---- 前馈（Tune6.5 Feedforward：多点稳态回归 d_ss = kS + kff·ω）----
         BIG.kS = 0.02945;
-        BIG.kff = 3.8307e-4;
+        BIG.kff = 0.00040441;
 
         // ---- PI（Tune6.1 StepResponse；kp 另需满足 kp×20 ≤ 0.05）----
         // 2026-10 按 09-02 实测日志重定：单步增益 kp·Kd（Kd≈2740 tick/s 每单位 duty）
         // 从 6.0 降到 2.7 → 稳态极限环由 ±2 个量化台阶收到 ±1 个，见 doc/现在的控制系统.md §2.15。
         // 2026-10-27 实机复测（kp=1.9095e-3，7 发）：回带中位 0.31 s、duty_sd 0.013~0.017，
         // 比 kp=1.0e-3 的回带 0.91 s 明显改善，且仍在判据①②内 → 采用 1.9095e-3。
-        BIG.kp = 1.9095e-3;
+        BIG.kp = 3.9095e-3;
         BIG.ki = 2.59224e-3;
         BIG.maxI = 0.3;
 
@@ -253,7 +253,7 @@ public class FlywheelParams {
         SMALL.kff = 3.8346e-4;
 
         // ---- PI（Tune6.1；kp×20 = 0.0348 ≤ 0.05）----
-        SMALL.kp = 1.739e-3;
+        SMALL.kp = 3.739e-3;
         SMALL.ki = 2.50771e-3;
         SMALL.maxI = 0.3;
 
