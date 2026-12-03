@@ -7,6 +7,7 @@ import com.acmerobotics.roadrunner.Pose2d;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 
 import org.firstinspires.ftc.teamcode.Controllers.Chassis.Chassis;
+import org.firstinspires.ftc.teamcode.Controllers.Turret.Turret;
 import org.firstinspires.ftc.teamcode.Parameter.HypParams;
 import org.firstinspires.ftc.teamcode.Parameter.TeamColor;
 import org.firstinspires.ftc.teamcode.Processors.RobotPosition.RobotPosition;
@@ -41,6 +42,20 @@ public abstract class ActionTestBase extends LinearOpMode {
 
     private Chassis chassis;
     private ActionRunner actionRunner;
+
+    /**
+     * 子类在 {@link #createTestAction()} 里构造的炮台（可为 null）。
+     *
+     * <p>由子类调用 {@link #publishTurretTelemetry(Turret)} 登记，主循环每帧替它
+     * 调 {@link Turret#setTelemetry()}，保证自动阶段飞轮目标/当前/duty 分解同样上报
+     * （见 FTC_Format.md「飞轮遥测规范」）。
+     */
+    protected Turret telemetryTurret;
+
+    /** 登记需要每帧上报遥测的炮台（子类构造后调用一次即可） */
+    protected void publishTurretTelemetry(Turret turret) {
+        this.telemetryTurret = turret;
+    }
 
     /** Driver Station 中显示的测试名称（遥测用） */
     protected abstract String testName();
@@ -156,6 +171,9 @@ public abstract class ActionTestBase extends LinearOpMode {
             telemetry.addData("x", pose.position.x);
             telemetry.addData("y", pose.position.y);
             telemetry.addData("heading(deg)", Math.toDegrees(pose.heading.toDouble()));
+            if (telemetryTurret != null) {
+                telemetryTurret.setTelemetry();
+            }
             telemetry.update();
 
             if (!actionRunner.isBusy()) {

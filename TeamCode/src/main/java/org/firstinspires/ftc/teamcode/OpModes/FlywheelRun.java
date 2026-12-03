@@ -189,6 +189,10 @@ public class FlywheelRun extends LinearOpMode {
         telemetry.addData("iTerm", calc.getITerm());
         telemetry.addData("ffTerm", calc.getFfTerm());
         telemetry.addData("vscale", calc.getVScale());
+        // 母线电压两条腿：filt = 慢腿（电量估计），fast = 快腿（掉速期），forS = 本拍实际用的
+        telemetry.addData("vbus_filt", calc.getBusVoltageFiltered());
+        telemetry.addData("vbus_fast", calc.getBusVoltageFast());
+        telemetry.addData("vbus_for_s", calc.getBusVoltageForScale());
         telemetry.addData("iactive", calc.isIntegralActive() ? 1 : 0);
         telemetry.addData("settled", calc.isSettled() ? 1 : 0);
     }

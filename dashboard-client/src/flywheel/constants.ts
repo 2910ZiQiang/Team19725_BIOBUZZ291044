@@ -14,6 +14,14 @@ export const BAND_COLOR = '#94a3b8';
 export const VMIN_COLOR = '#f87171';
 export const SPAN_COLOR = 'rgba(251, 146, 60, 0.12)';
 
+/** Duty (motor power) and its decomposition, drawn in the drop duty zoom. */
+export const DUTY_COLOR_LIGHT = '#334155';
+export const DUTY_COLOR_DARK = '#e2e8f0';
+export const DUTY_KS_COLOR = '#f472b6';
+export const DUTY_FF_COLOR = '#34d399';
+export const DUTY_P_COLOR = '#fbbf24';
+export const DUTY_I_COLOR = '#a78bfa';
+
 /**
  * Telemetry caption candidates per flywheel, most specific first. The same
  * value is published under different captions depending on which test opmode
@@ -22,21 +30,35 @@ export const SPAN_COLOR = 'rgba(251, 146, 60, 0.12)';
  *   - FlywheelTest / sim     : "Big target (tick/s)"
  *   - single motor bench     : flat "target" / "velocity" (see FLAT_KEYS)
  */
-export const KEY_CANDIDATES: Record<FlywheelSide, { target: string[]; current: string[]; duty: string[] }> = {
+export const KEY_CANDIDATES: Record<
+  FlywheelSide,
+  { target: string[]; current: string[]; duty: string[]; ks: string[]; ff: string[]; p: string[]; i: string[] }
+> = {
   big: {
     target: ['shooterBig speed target (tick/s)', 'Big target (tick/s)'],
     current: ['shooterBig speed current (tick/s)', 'Big current (tick/s)'],
     duty: ['shooterBig power', 'Big power'],
+    ks: ['shooterBig duty kS', 'shooterBig kS term'],
+    ff: ['shooterBig duty FF', 'shooterBig FF term'],
+    p: ['shooterBig duty P', 'shooterBig P term'],
+    i: ['shooterBig duty I', 'shooterBig I term'],
   },
   small: {
     target: ['shooterSmall speed target (tick/s)', 'Small target (tick/s)'],
     current: ['shooterSmall speed current (tick/s)', 'Small current (tick/s)'],
     duty: ['shooterSmall power', 'Small power'],
+    ks: ['shooterSmall duty kS', 'shooterSmall kS term'],
+    ff: ['shooterSmall duty FF', 'shooterSmall FF term'],
+    p: ['shooterSmall duty P', 'shooterSmall P term'],
+    i: ['shooterSmall duty I', 'shooterSmall I term'],
   },
 };
 
 /** Captions of the single motor bench OpModes (FlywheelRun). */
 export const FLAT_KEYS = { target: 'target', current: 'velocity', duty: 'duty' } as const;
+
+/** Flat duty composition captions of the bench OpMode (FlywheelRun.publishFlat). */
+export const FLAT_DUTY_KEYS = { ks: 'kS term', ff: 'ffTerm', p: 'pTerm', i: 'iTerm' } as const;
 
 /** Telemetry captions that tell which flywheel a bench OpMode drives. */
 export const FLAT_SIDE_HINT_KEYS = ['flywheel side', 'paramsSet'];
@@ -69,7 +91,7 @@ export const ARM_MS = 200;
 /** minimum time on a constant target before a drop may trigger (ms) */
 export const ARM_MIN_MS = 250;
 /** time inside the band required to call a drop recovered (ms) */
-export const RECOVER_MS = 200;
+export const RECOVER_MS = 120;
 /** a hole longer than this between two samples makes a dwell run start over (ms) */
 export const SAMPLE_GAP_MS = 400;
 
