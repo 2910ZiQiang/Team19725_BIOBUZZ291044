@@ -96,6 +96,8 @@ export type ChartReferenceLine = {
   color: string;
   label?: string;
   dashed?: boolean;
+  /** side of the plot the label sits on (default right; the legend lives there) */
+  labelAt?: 'left' | 'right';
 };
 
 export type ChartSpan = {
@@ -359,7 +361,19 @@ export function drawChart(canvas: HTMLCanvasElement, options: ChartOptions): voi
     yHigh = yLow + 1;
   }
 
-  const yAxis = getAxisScaling(yLow, yHigh, maxTicks);
+  const fixedY = Number.isFinite(options.yMin ?? Number.NaN) && Number.isFinite(options.yMax ?? Number.NaN);
+  let yAxis = getAxisScaling(yLow, yHigh, maxTicks);
+  if (fixedY && yHigh > yLow) {
+    // an explicit window (e.g. the duty chart's -0.4 ... 1.2) is honoured
+    // exactly instead of being widened to nice bounds, and the ticks are spread
+    // evenly across it so both ends carry a label
+    const steps = Math.max(1, maxTicks - 1);
+    yAxis = {
+      min: yLow,
+      max: yHigh,
+      spacing: (yHigh - yLow) / steps,
+    };
+  }
   const yTickValues = getTickValues(yAxis);
   const yTickLabels = yTickValues.map((value) => formatTicks(value, yTickValues));
 
@@ -450,6 +464,8 @@ export function drawChart(canvas: HTMLCanvasElement, options: ChartOptions): voi
   }
 
   // ---- reference lines ---------------------------------------------------
+  let leftLabelY = Number.NaN;
+  let rightLabelY = Number.NaN;
   for (const line of options.refLines ?? []) {
     if (!Number.isFinite(line.y)) {
       continue;
@@ -471,8 +487,22 @@ export function drawChart(canvas: HTMLCanvasElement, options: ChartOptions): voi
     ctx.restore();
     if (line.label) {
       ctx.fillStyle = line.color;
-      ctx.textAlign = 'right';
-      ctx.fillText(line.label, plotRight - 4, y - fontSize / 2 - 1);
+      const onLeft = line.labelAt === 'left';
+      // nudge the label down when the previous one on this side would overlap
+      let labelY = y - fontSize / 2 - 1;
+      const previous = onLeft ? leftLabelY : rightLabelY;
+      if (Number.isFinite(previous) && Math.abs(labelY - previous) < fontSize + 1) {
+        labelY = previous + fontSize + 1;
+      }
+      if (onLeft) {
+        ctx.textAlign = 'left';
+        ctx.fillText(line.label, plotLeft + 4, labelY);
+        leftLabelY = labelY;
+      } else {
+        ctx.textAlign = 'right';
+        ctx.fillText(line.label, plotRight - 4, labelY);
+        rightLabelY = labelY;
+      }
     }
   }
 

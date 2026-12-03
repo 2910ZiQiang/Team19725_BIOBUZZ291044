@@ -307,6 +307,7 @@ public class AimModelCalibrationTuner extends LinearOpMode {
             telemetry.addLine("--- AimModelCalibration (team " + teamColor + ") ---");
             emitStatus(pose);
             emitAllShots();
+            turret.setTelemetry();
             telemetry.update();
 
             // ---- 定位可视化：Dashboard → Field 视图叠加当前融合位姿（含朝向箭头）----

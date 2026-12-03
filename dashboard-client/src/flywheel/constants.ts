@@ -23,6 +23,24 @@ export const DUTY_P_COLOR = '#fbbf24';
 export const DUTY_I_COLOR = '#a78bfa';
 
 /**
+ * One colour per ball of a multi-ball drop event. The first ball keeps the
+ * plain event colour, the next ones get their own so the "which dip belongs to
+ * which shot" question is answered by colour alone.
+ */
+export const BALL_COLORS = ['#f87171', '#fbbf24', '#a78bfa', '#34d399', '#38bdf8', '#fb7185'] as const;
+export const BALL_SPAN_ALPHA = 0.16;
+
+/**
+ * "Peak duration" of a ball: how long its duty stays within this distance of
+ * the ball's peak. It is a plateau width, not a single sample, so a saturated
+ * controller reports a usable number instead of 0 s.
+ */
+export const PEAK_BAND = 0.02;
+
+/** Fallback duration of a one-sample plateau (one telemetry interval). */
+export const SAMPLE_PERIOD_MS = 20;
+
+/**
  * Telemetry caption candidates per flywheel, most specific first. The same
  * value is published under different captions depending on which test opmode
  * is running:
@@ -92,6 +110,21 @@ export const ARM_MS = 200;
 export const ARM_MIN_MS = 250;
 /** time inside the band required to call a drop recovered (ms) */
 export const RECOVER_MS = 120;
+/**
+ * A drop is recovered once this many consecutive received packets are back
+ * inside the band. Counting packets (not time) is what the operator asked for:
+ * the wheel never keeps falling while it is at speed, so two packets in band
+ * already mean "this dip is over". Packets that were never sent do not count.
+ */
+export const RECOVER_PACKETS = 2;
+/**
+ * Two dips closer than this belong to the same event (one card, one chart,
+ * one colour per ball). Measured from the end of the previous ball's recovery
+ * to the start of the next dip, as the operator specified.
+ */
+export const DROP_GROUP_GAP_MS = 2400;
+/** a new dip has to fall at least this much below the rebound peak to be a new ball (tick/s) */
+export const BALL_DROP_DELTA = 100;
 /** a hole longer than this between two samples makes a dwell run start over (ms) */
 export const SAMPLE_GAP_MS = 400;
 

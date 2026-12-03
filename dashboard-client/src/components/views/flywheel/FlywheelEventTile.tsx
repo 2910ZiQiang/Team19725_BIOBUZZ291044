@@ -50,8 +50,8 @@ function FlywheelEventTile({ event, style, relativeT }: FlywheelEventTileProps) 
         />
       </div>
       <div className="mt-1 text-xs leading-5 opacity-80">
-        {describeEvent(event).map((line) => (
-          <div key={line}>{line}</div>
+        {describeEvent(event).map((line, index) => (
+          <div key={index}>{line}</div>
         ))}
       </div>
     </div>

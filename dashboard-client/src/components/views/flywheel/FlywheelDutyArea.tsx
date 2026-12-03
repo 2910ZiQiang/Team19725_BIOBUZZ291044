@@ -9,6 +9,7 @@ import BaseView, {
 import type { ChartStyle } from '@/flywheel/chart';
 import { DUTY_COLOR_DARK, DUTY_COLOR_LIGHT, MAX_EVENT_CARDS, SIDE_LABEL } from '@/flywheel/constants';
 import { drawDutyChart, hasDutyParts } from '@/flywheel/dutyChart';
+import { ballMark } from '@/flywheel/eventChart';
 import { flywheelEngine } from '@/flywheel/engine';
 import { EVENT_KIND_LABEL, formatClock, formatElapsed } from '@/flywheel/format';
 import type { FlywheelEvent } from '@/flywheel/types';
@@ -56,9 +57,24 @@ function FlywheelDutyTile({ event, style, relativeT, showParts, dutyColor }: Dut
         <AutoFitCanvas ref={canvasRef} onResize={draw} containerHeight="120px" />
       </div>
       <div className="mt-1 text-xs leading-5 opacity-80">
-        跌深 {Number.isFinite(event.depth) ? event.depth.toFixed(0) : '—'} · 回速{' '}
-        {Number.isFinite(event.recoveryMs) ? `${(event.recoveryMs / 1000).toFixed(3)} s` : '未回速'} · 峰值
-        duty {Number.isFinite(event.dutyPeak) ? event.dutyPeak.toFixed(3) : '—'}
+        <div>
+          掉速 {event.balls.length > 0 ? event.balls.length : 1} 球 · 目标{' '}
+          {Number.isFinite(event.target) ? event.target.toFixed(0) : '—'} tick/s
+        </div>
+        {(event.balls.length > 0 ? event.balls : []).map((ball, index) => (
+          <div key={index}>
+            {ballMark(index)} 回速{' '}
+            {Number.isFinite(ball.recoveryMs) ? `${(ball.recoveryMs / 1000).toFixed(3)} s` : '未回速'} · 峰值{' '}
+            {Number.isFinite(ball.dutyPeak) ? ball.dutyPeak.toFixed(3) : '—'}
+            {Number.isFinite(ball.dutyPeakMs) ? `（持续 ${(ball.dutyPeakMs / 1000).toFixed(2)} s）` : ''}
+          </div>
+        ))}
+        {event.balls.length === 0 ? (
+          <div>
+            回速 {Number.isFinite(event.recoveryMs) ? `${(event.recoveryMs / 1000).toFixed(3)} s` : '未回速'} ·
+            峰值 {Number.isFinite(event.dutyPeak) ? event.dutyPeak.toFixed(3) : '—'}
+          </div>
+        ) : null}
       </div>
     </div>
   );

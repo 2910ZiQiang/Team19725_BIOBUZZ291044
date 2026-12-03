@@ -239,6 +239,14 @@ class FlywheelEngine {
   }
 
   private pushEvent(event: FlywheelEvent): void {
+    // a multi-ball drop group is re-published every time another ball joins it
+    // (and once more when the group closes), always under the same id: replace
+    // the earlier version instead of stacking duplicates
+    const existing = this.events.findIndex((item) => item.id === event.id);
+    if (existing >= 0) {
+      this.events[existing] = event;
+      return;
+    }
     this.events.push(event);
     if (this.events.length > MAX_EVENTS) {
       this.events.splice(0, this.events.length - MAX_EVENTS);

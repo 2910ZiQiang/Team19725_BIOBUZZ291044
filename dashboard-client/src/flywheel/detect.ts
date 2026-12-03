@@ -1,15 +1,19 @@
 import {
   ARM_MIN_MS,
   ARM_MS,
+  BALL_DROP_DELTA,
   DROP_DELTA_ABS,
   DROP_DELTA_FRAC,
+  DROP_GROUP_GAP_MS,
   MIN_TARGET,
   OVERSHOOT_WINDOW_MS,
+  PEAK_BAND,
   POST_MS,
   PRE_MS,
-  RECOVER_MS,
+  RECOVER_PACKETS,
   SAMPLES_RETENTION_MS,
   SAMPLE_GAP_MS,
+  SAMPLE_PERIOD_MS,
   SETTLE_MS,
   SPINUP_POST_MS,
   SPINUP_TIMEOUT_MS,
@@ -17,7 +21,7 @@ import {
   TARGET_BAND,
   TARGET_QUANT_STEP,
 } from './constants';
-import type { DutyParts, FlywheelEvent, FlywheelSide, Sample } from './types';
+import type { DutyParts, FlywheelBall, FlywheelEvent, FlywheelSide, Sample } from './types';
 
 type SpinupState = {
   startT: number;
@@ -27,14 +31,32 @@ type SpinupState = {
   settleFrom: number;
 };
 
-type DropState = {
-  startT: number;
+/** One ball of a drop group; `tEnd` is NaN while the dip is still in progress. */
+type BallState = {
+  tStart: number;
+  tEnd: number;
+  vmin: number;
+  vminT: number;
+};
+
+/**
+ * A drop event may hold several balls: shots fired faster than the wheel can
+ * recover produce one dip per ball, and a dip that follows the previous one
+ * within DROP_GROUP_GAP_MS belongs to the same card (one chart, one colour per
+ * ball).
+ */
+type DropGroup = {
+  id: string;
   target: number;
   band: number;
   delta: number;
-  vmin: number;
-  /** start of the current run inside the band (NaN = not inside) */
-  recoverFrom: number;
+  tStart: number;
+  balls: BallState[];
+  /** highest velocity seen since the last ball recovered (the point a new dip starts from) */
+  reboundPeak: number;
+  reboundT: number;
+  /** consecutive received packets inside the band (RECOVER_PACKETS ends a ball) */
+  inBandRun: number;
 };
 
 type PendingEvent = {
@@ -58,6 +80,11 @@ function deltaOf(target: number): number {
  * Client side port of tools/tuning/analyze_launch_events.py plus a spin-up
  * detector (a large upward target step). One detector per flywheel; the engine
  * feeds it one sample per telemetry packet (~20 ms resolution).
+ *
+ * A drop is recovered once RECOVER_PACKETS consecutive received packets are
+ * back inside the band -- the wheel never keeps falling while it is at speed,
+ * so a second dip that starts right after the recovery is a second ball of the
+ * same event, not a new event.
  */
 export class EventDetector {
   private readonly side: FlywheelSide;
@@ -67,7 +94,7 @@ export class EventDetector {
   /** short ring buffer used to pre-fill an event zoom window (ms in t) */
   private samples: Sample[] = [];
 
-  /** events whose post window is still being collected */
+  /** spin-up events whose post window is still being collected */
   private pending: PendingEvent[] = [];
 
   private started = false;
@@ -78,7 +105,7 @@ export class EventDetector {
 
   private spinup: SpinupState | null = null;
 
-  private drop: DropState | null = null;
+  private group: DropGroup | null = null;
 
   /** true once the current constant target segment is settled (drop may fire) */
   private armed = false;
@@ -104,7 +131,7 @@ export class EventDetector {
     this.segTarget = Number.NaN;
     this.segStartT = Number.NaN;
     this.spinup = null;
-    this.drop = null;
+    this.group = null;
     this.armed = false;
     this.inBandFrom = Number.NaN;
     this.lastSampleT = Number.NaN;
@@ -123,8 +150,8 @@ export class EventDetector {
       if (this.spinup) {
         this.spinup.settleFrom = Number.NaN;
       }
-      if (this.drop) {
-        this.drop.recoverFrom = Number.NaN;
+      if (this.group) {
+        this.group.inBandRun = 0;
       }
     }
     this.lastSampleT = t;
@@ -165,8 +192,11 @@ export class EventDetector {
   private onTargetChange(t: number, target: number): void {
     const previous = this.segTarget;
 
-    // a new target always invalidates a drop that is still in progress
-    this.drop = null;
+    // a new target always closes a drop group: its balls belong to the old segment
+    if (this.group !== null) {
+      this.emitDrop();
+      this.group = null;
+    }
 
     if (this.spinup && target >= previous) {
       // the spin-up target was raised again -> same spin-up event, new target
@@ -208,48 +238,86 @@ export class EventDetector {
       }
     }
 
+    if (this.group !== null) {
+      this.trackDrop(t, current);
+      return;
+    }
+
     if (target < MIN_TARGET) {
       this.armed = false;
       this.inBandFrom = Number.NaN;
       return;
     }
 
-    if (this.drop === null) {
-      if (Math.abs(error) <= 2 * band) {
-        if (!Number.isFinite(this.inBandFrom)) {
-          this.inBandFrom = t;
-        }
+    if (Math.abs(error) <= 2 * band) {
+      if (!Number.isFinite(this.inBandFrom)) {
+        this.inBandFrom = t;
+      }
+    } else {
+      this.inBandFrom = Number.NaN;
+    }
+    if (
+      !this.armed &&
+      Number.isFinite(this.inBandFrom) &&
+      t - this.inBandFrom >= ARM_MS &&
+      t - this.segStartT >= ARM_MIN_MS
+    ) {
+      this.armed = true;
+    }
+    if (!this.armed || this.spinup !== null) {
+      return;
+    }
+    if (error > delta) {
+      this.beginDrop(t, target, current, band, delta);
+    }
+  }
+
+  private trackDrop(t: number, current: number): void {
+    const group = this.group;
+    if (group === null) {
+      return;
+    }
+    const last = group.balls[group.balls.length - 1];
+    const error = group.target - current;
+
+    if (!Number.isFinite(last.tEnd)) {
+      // this ball is still falling / recovering
+      if (current < last.vmin) {
+        last.vmin = current;
+        last.vminT = t;
+      }
+      if (Math.abs(error) <= group.band) {
+        group.inBandRun += 1;
       } else {
-        this.inBandFrom = Number.NaN;
+        group.inBandRun = 0;
       }
-      if (
-        !this.armed &&
-        Number.isFinite(this.inBandFrom) &&
-        t - this.inBandFrom >= ARM_MS &&
-        t - this.segStartT >= ARM_MIN_MS
-      ) {
-        this.armed = true;
-      }
-      if (!this.armed || this.spinup !== null) {
-        return;
-      }
-      if (error > delta) {
-        this.beginDrop(t, target, current, band, delta);
+      if (group.inBandRun >= RECOVER_PACKETS) {
+        last.tEnd = t;
+        group.inBandRun = 0;
+        group.reboundPeak = current;
+        group.reboundT = t;
+        // publish at once: the operator wants to see the dip immediately, and
+        // the card is replaced if another ball joins the group
+        this.emitDrop();
       }
       return;
     }
 
-    // drop in progress: track the bottom and wait for the recovery band
-    this.drop.vmin = Math.min(this.drop.vmin, current);
-    if (Math.abs(error) <= band) {
-      if (!Number.isFinite(this.drop.recoverFrom)) {
-        this.drop.recoverFrom = t;
-      }
-    } else {
-      this.drop.recoverFrom = Number.NaN;
+    // the ball recovered: watch the rebound for the next shot
+    if (current > group.reboundPeak) {
+      group.reboundPeak = current;
+      group.reboundT = t;
     }
-    if (Number.isFinite(this.drop.recoverFrom) && t - this.drop.recoverFrom >= RECOVER_MS) {
-      this.finishDrop(t);
+    if (group.reboundPeak - current >= BALL_DROP_DELTA) {
+      group.balls.push({ tStart: group.reboundT, tEnd: Number.NaN, vmin: current, vminT: t });
+      group.inBandRun = 0;
+      return;
+    }
+    if (t - last.tEnd > DROP_GROUP_GAP_MS) {
+      this.emitDrop();
+      this.group = null;
+      this.armed = false;
+      this.inBandFrom = Number.NaN;
     }
   }
 
@@ -276,36 +344,127 @@ export class EventDetector {
   }
 
   private beginDrop(t: number, target: number, current: number, band: number, delta: number): void {
-    this.drop = {
-      startT: t,
+    this.counter += 1;
+    this.group = {
+      id: `${this.side}-drop-${Math.round(t)}-${this.counter}`,
       target,
       band,
       delta,
-      vmin: current,
-      recoverFrom: Number.NaN,
+      tStart: t,
+      balls: [{ tStart: t, tEnd: Number.NaN, vmin: current, vminT: t }],
+      reboundPeak: current,
+      reboundT: t,
+      inBandRun: 0,
     };
   }
 
-  private finishDrop(t: number): void {
-    const drop = this.drop;
-    if (drop === null) {
+  /** Builds (or refreshes) the drop event of the open group and hands it over. */
+  private emitDrop(): void {
+    const group = this.group;
+    if (group === null) {
       return;
     }
-    this.drop = null;
-    this.armed = false;
-    this.inBandFrom = Number.NaN;
-    const event = this.createEvent({
+    const last = group.balls[group.balls.length - 1];
+    const tEnd = Number.isFinite(last.tEnd) ? last.tEnd : this.lastSampleT;
+    // samples of this segment only: the next target segment must not leak in
+    const samples: Sample[] = [];
+    for (const sample of this.samples) {
+      if (sample.t < group.tStart - PRE_MS) {
+        continue;
+      }
+      if (sample.target !== group.target) {
+        break;
+      }
+      if (sample.t > tEnd + POST_MS) {
+        break;
+      }
+      samples.push(sample);
+    }
+    const balls = group.balls.map((ball) => this.buildBall(ball, samples, group.target));
+    let vmin = Number.POSITIVE_INFINITY;
+    let dutyPeak = Number.NaN;
+    for (const ball of balls) {
+      vmin = Math.min(vmin, ball.vmin);
+      if (Number.isFinite(ball.dutyPeak)) {
+        dutyPeak = Number.isFinite(dutyPeak) ? Math.max(dutyPeak, ball.dutyPeak) : ball.dutyPeak;
+      }
+    }
+    if (!Number.isFinite(vmin)) {
+      vmin = Number.NaN;
+    }
+    let overshoot = Number.NaN;
+    for (const sample of samples) {
+      if (sample.t >= tEnd && sample.t <= tEnd + OVERSHOOT_WINDOW_MS && Number.isFinite(sample.current)) {
+        const over = sample.current - group.target;
+        overshoot = Number.isFinite(overshoot) ? Math.max(overshoot, over) : over;
+      }
+    }
+    this.onEvent({
+      id: group.id,
+      side: this.side,
       kind: 'drop',
-      tStart: drop.startT,
-      tEnd: t,
-      target: drop.target,
-      band: drop.band,
-      delta: drop.delta,
-      vmin: drop.vmin,
-      depth: drop.target - drop.vmin,
-      recoveryMs: t - drop.startT,
+      tStart: group.tStart,
+      tEnd,
+      target: group.target,
+      fromTarget: Number.NaN,
+      band: group.band,
+      delta: group.delta,
+      vmin,
+      depth: Number.isFinite(vmin) ? group.target - vmin : Number.NaN,
+      recoveryMs: tEnd - group.tStart,
+      settledMs: Number.NaN,
+      dutyPeak,
+      overshoot,
+      balls,
+      samples,
+      complete: true,
     });
-    this.enqueue(event, PRE_MS, t + POST_MS);
+  }
+
+  private buildBall(ball: BallState, samples: Sample[], target: number): FlywheelBall {
+    const tEnd = Number.isFinite(ball.tEnd) ? ball.tEnd : this.lastSampleT;
+    let dutyPeak = Number.NaN;
+    for (const sample of samples) {
+      if (sample.t < ball.tStart || sample.t > tEnd || !Number.isFinite(sample.duty)) {
+        continue;
+      }
+      dutyPeak = Number.isFinite(dutyPeak) ? Math.max(dutyPeak, sample.duty) : sample.duty;
+    }
+    // "how long the duty stays at its peak": the longest run inside PEAK_BAND of
+    // the peak. A single sample would otherwise always report 0 s, which says
+    // nothing about how long the controller was saturated.
+    let peakMs = Number.NaN;
+    if (Number.isFinite(dutyPeak)) {
+      const floor = dutyPeak - PEAK_BAND;
+      let runFrom = Number.NaN;
+      let best = Number.NaN;
+      for (const sample of samples) {
+        if (sample.t < ball.tStart || sample.t > tEnd || !Number.isFinite(sample.duty)) {
+          continue;
+        }
+        if (sample.duty >= floor) {
+          if (!Number.isFinite(runFrom)) {
+            runFrom = sample.t;
+          }
+          const span = sample.t - runFrom;
+          best = Number.isFinite(best) ? Math.max(best, span) : span;
+        } else {
+          runFrom = Number.NaN;
+        }
+      }
+      // a single-sample plateau still lasted one telemetry interval
+      peakMs = Number.isFinite(best) ? (best > 0 ? best : SAMPLE_PERIOD_MS) : Number.NaN;
+    }
+    return {
+      tStart: ball.tStart,
+      tEnd,
+      vmin: ball.vmin,
+      vminT: ball.vminT,
+      depth: target - ball.vmin,
+      recoveryMs: tEnd - ball.tStart,
+      dutyPeak,
+      dutyPeakMs: peakMs,
+    };
   }
 
   private createEvent(
@@ -330,6 +489,7 @@ export class EventDetector {
       settledMs: Number.isNaN(partial.settledMs) ? Number.NaN : (partial.settledMs as number),
       dutyPeak: Number.NaN,
       overshoot: Number.NaN,
+      balls: [],
       samples: [],
       complete: false,
     };
