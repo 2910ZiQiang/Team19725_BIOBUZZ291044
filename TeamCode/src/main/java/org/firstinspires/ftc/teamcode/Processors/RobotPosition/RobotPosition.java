@@ -78,6 +78,17 @@ public class RobotPosition {
     /** 球道光电门在机器人配置中的设备名 */
     private static final String BREAK_BEAM_NAME = "breakBeam";
 
+    /**
+     * 炮台磁标定用的预设 y：磁传感器触发时炮台的<b>实际</b>平转角（人工预先测出的磁铁安装角，
+     * 弧度，车体相对，0 = 朝车头）。由上层 {@code Turret} 写入；<b>不是</b> Turret 下发的目标 y。
+     * 供 {@code MagnetSensor} 判定"是否在预设 y 上"、供 {@code YawController} 计算初始角 x0。
+     * NaN = 尚未预设（解算器退回 {@code YawController.magnetYawRad}）。
+     */
+    private double turretYawPreset = Double.NaN;
+
+    /** 磁传感器本帧是否确认炮台位于预设 y（由 YawController 每帧写入；无磁传感器时恒为 false） */
+    private boolean magnetYawMatched = false;
+
     public Pose2d currentPose;
     public PoseVelocity2d currentVelocity2d;
 
@@ -321,6 +332,41 @@ public class RobotPosition {
      */
     public BreakBeamSensor getBreakBeam() {
         return ballCounter == null ? null : ballCounter.getBreakBeam();
+    }
+
+    // ==================== 炮台磁标定（预设 y 与匹配结果） ====================
+
+    /**
+     * 写入炮台磁标定用的预设 y：磁传感器触发时炮台的<b>实际</b>平转角，
+     * 即人工预先测出的磁铁安装角，<b>不是</b> Turret 每帧下发的目标 y。
+     * 由 {@code Turret} 调用；本类只保存，不判断是否匹配。
+     *
+     * @param yaw 实际 y（弧度，车体相对，0 = 朝车头）；NaN 表示未预设，
+     *            此时解算器退回 {@code YawController.magnetYawRad}
+     */
+    public void setTurretYawPreset(double yaw) {
+        turretYawPreset = yaw;
+    }
+
+    /** @return 炮台磁标定用的预设 y（弧度）；尚未预设时为 NaN */
+    public double getTurretYawPreset() {
+        return turretYawPreset;
+    }
+
+    /**
+     * 写入本帧磁传感器判定结果。
+     *
+     * <p>由 {@code YawController} 在每帧的磁传感器更新后调用；本类不读硬件、不改零位。
+     *
+     * @param matched true = 磁触发且炮台位于预设 y
+     */
+    public void setMagnetYawMatched(boolean matched) {
+        magnetYawMatched = matched;
+    }
+
+    /** @return 本帧磁传感器是否确认炮台位于预设 y（无磁传感器时恒为 false） */
+    public boolean isMagnetYawMatched() {
+        return magnetYawMatched;
     }
 
     // ---- IMU 功能（原 IMUSensor.java 合并于此） ----

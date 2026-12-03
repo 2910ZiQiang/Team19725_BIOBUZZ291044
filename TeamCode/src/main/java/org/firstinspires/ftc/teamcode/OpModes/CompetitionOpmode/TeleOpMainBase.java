@@ -183,6 +183,25 @@ public abstract class TeleOpMainBase extends LinearOpMode {
         telemetry.update();
         telemetry.setMsTransmissionInterval(250);
 
+        // ---- init 回正：扫过磁铁，保证开局 x0 已知（未配置磁传感器时立即返回） ----
+        // 自动发射在未标定时被门控（见 Turret.update），所以这一步失败时只能靠 GP2.RB 强制释放。
+        // 在 waitForStart 之前完成：比赛开始后炮台应立刻跟随瞄准目标，不能再自己扫动。
+        double homingDeadline = getRuntime() + Turret.homingTotalTimeoutSec;
+        while (!isStarted() && !isStopRequested()
+                && !turret.isYawCalibrated() && getRuntime() < homingDeadline) {
+            turret.homeYawStep();
+            telemetry.addData("Yaw homing", "sweeping... (%.1f s left)",
+                    homingDeadline - getRuntime());
+            telemetry.update();
+            sleep(20);
+        }
+        turret.stop();
+        // 结束启动慢扫：开赛后即使仍未标定也不再自己扫动（自动发射保持被门控）
+        turret.finishYawHoming();
+        telemetry.addData("Yaw homing", turret.isYawCalibrated()
+                ? "done" : "NOT calibrated (auto fire blocked, use GP2.RB)");
+        telemetry.update();
+
         waitForStart();
 
         while (opModeIsActive()) {

@@ -8,8 +8,10 @@
 
 | 部件 | 文件 | 职责 |
 | --- | --- | --- |
-| `Turret` | [Turret.java](file:///F:/github/BIOBUZZ/TeamCode/src/main/java/org/firstinspires/ftc/teamcode/Controllers/Turret/Turret.java) | 汇总上层目标，分发给平转与两个发射器，决定扳机释放 |
-| `YawController` | [YawController.java](file:///F:/github/BIOBUZZ/TeamCode/src/main/java/org/firstinspires/ftc/teamcode/Controllers/Turret/YawController.java) | 平转电机位置闭环（PIDSVA）+ 到位判据 |
+| `Turret` | [Turret.java](file:///F:/github/BIOBUZZ/TeamCode/src/main/java/org/firstinspires/ftc/teamcode/Controllers/Turret/Turret.java) | 汇总上层目标，分发给平转与两个发射器，决定扳机释放；把磁标定用的实际 y 写入 `RobotPosition` |
+| `YawController` | [YawController.java](file:///c:/Users/ZQ/Documents/GitHub/Team19725_BIOBUZZ291044/TeamCode/src/main/java/org/firstinspires/ftc/teamcode/Controllers/Turret/YawController.java) | 平转**解算 + 闭环**：目标钳制 / 折返抑制、磁标定解初始角 x0、PIDSVA 位置环与到位判据 |
+| `YawControl` | [YawControl.java](file:///c:/Users/ZQ/Documents/GitHub/Team19725_BIOBUZZ291044/TeamCode/src/main/java/org/firstinspires/ftc/teamcode/Controllers/Turret/YawControl.java) | 平转**执行层**：`yawMotor` 配置、每帧采样编码器、`y − x0` ↔ tick 换算、功率下发 |
+| `MagnetSensor` / `MagnetSensorHardware` | `Processors/Sensors/` | 磁传感器程序层（去抖 + “是否在预设 y 上”判定）/ 硬件层（数字口电平与极性） |
 | `Shooter` | [Shooter.java](file:///F:/github/BIOBUZZ/TeamCode/src/main/java/org/firstinspires/ftc/teamcode/Controllers/Turret/Shooter.java) | 单发射器：飞轮速度环、俯仰舵机、扳机舵机；以及自动瞄准反解 |
 | `FlywheelParams` / `FlywheelCalculator` | `utility/Shooter/` | 飞轮速度环参数与计算、稳态判据 |
 | `RobotPosition` | `Processors/RobotPosition/` | 提供车辆位姿 `Pose2d` 与当前球门 `getGoalPose()` |
@@ -19,6 +21,7 @@
 器件名（HardwareMap 配置必须一致）：
 
 - 平转：`yawMotor`
+- 磁传感器（可选）：`magnet`（Digital Device；配置里没有时自动降级为不标定，见 §7.5）
 - 大球：`shooterBig` / `pitchBig` / `triggerBig`
 - 小球：`shooterSmall` / `pitchSmall` / `triggerSmall`
 
@@ -344,16 +347,23 @@ manualAngle \mathrel{+}= \omega \cdot \Delta t
 
 ## 7. 平转位置闭环 `YawController`
 
-### 7.1 目标换算
+### 7.1 目标换算与初始角 x0
+
+编码器是相对量：设编码器读数为 `x`（tick 换算出的角度），**实际**平转角 `y` 满足
 
 ```math
-\text{targetTicks} = \text{yawZeroTicks} + yaw \cdot \text{tickPerRad}
+y = x + x_0
 ```
 
-两个参数都必须实机标定：
+`x0` 是上电时未知的初始角；`yawZeroTicks` 是同一偏置的 tick 表示（"平转角为 0 时的编码器读数"）：
 
-- `tickPerRad`：tick → yaw 的映射（**含符号**），单位 tick/rad；
-- `yawZeroTicks`：机械上 `yaw = 0`（朝车头）时的编码器读数。
+```math
+x_0 = -\frac{\text{yawZeroTicks}}{\text{tickPerRad}},\qquad
+\text{targetTicks} = (y_{target} - x_0)\cdot \text{tickPerRad}
+```
+
+- `tickPerRad`：tick → yaw 的映射（**含符号**），单位 tick/rad；必须实机标定（§9 第 1 步）。
+- `yawZeroTicks`：**不再必须手动回正**——有磁传感器时由 §7.5 的磁标定在运行中自动更新；配置里的初值只用于"尚未完成磁标定"的阶段。配置里没有 `magnet` 数字口时才回到手动回正流程。
 
 `motorReversed` 是**方向开关**，同时翻转功率与编码器，保证"正功率 → tick 增加"（位置环稳定的前提）。它**不能**用 `tickPerRad` 的符号代替：闭环特征值为 `−gK`（`g = d(tick)/d(power)`），与 `tickPerRad` 符号无关。该参数只在构造时下发，Dashboard 改后需重新 Init opmode。
 
@@ -417,6 +427,57 @@ onTarget   = 连续 onTargetFrames 帧 positionOk && rateOk;
 - 角速度判据有下限 `3 tick / dt`：`tickPerRad` 较小时，编码器量化噪声（1~2 tick/帧）本身就会让判据永不满足。
 - 连续 3 帧去抖：防止高速扫过目标时在容差带内瞬时判到位。
 
+### 7.5 磁标定（自动测初始角 x0）
+
+**要解决的问题**：程序开始时炮台角度未知，若不手动回正，`yawZeroTicks` 是错的，整条控制链按错误零位运行。磁铁提供唯一的绝对参考：磁铁与传感器对准的那一帧，炮台的真实平转角等于磁铁安装角（**实际 y**，人工预先测出，配置在 `YawController.magnetYawRad`），于是
+
+```math
+x_0 = y_{actual} - x
+```
+
+**分层与数据流**：
+
+```text
+MagnetSensorHardware（数字口电平 + 极性）
+        → MagnetSensor（去抖 + “是否在预设 y 上”判定）
+        → RobotPosition（保存预设 y / 匹配结果）
+        → YawController（x0 = 实际 y − 实际 x → 更新 yawZeroTicks）
+        → YawControl（目标 x = 目标 y − x0；采样实际 x）
+```
+
+- **两类 y 不要混**：目标 y 由 `Turret` 每帧下发，只用于"配 x0 算目标 x"；实际 y 是手测常量，只用于"配实际 x 算 x0"。
+- 预设 y 由 `Turret` 每帧写入 `RobotPosition.setTurretYawPreset(YawController.magnetYawRad)`。写入值与磁铁安装角同源，因此 `MagnetSensor.presetToleranceRad`（默认 1°）在本工程内恒通过——它只是拦截"有人把目标 y 或别的角写进预设"的误用。
+
+**触发窗口与均值**：磁铁检测区有宽度，进入端与离开端相对磁铁中心对称，标定取触发窗口内编码器读数的**均值**，两端偏置相互抵消；炮台停在检测区内时均值收敛到当前读数，同样成立。窗口起点由"上一帧未匹配、本帧匹配"识别。
+
+**去抖**：`MagnetSensor.confirmFrames = 2`，连续 2 帧同向才翻转检测状态，避免窗口边缘抖动产生假上升沿、把均值窗口反复重置成单帧。
+
+**启动自动慢扫**：只靠"正常瞄准恰好扫过磁铁"不能保证有限时间内完成标定（目标始终不跨越磁铁角时永远不触发）。因此 `YawController.calibrationSweepSec`（默认 2 s，0 = 关闭）在**未标定**时接管目标：从 `−yawRange` 单向扫到 `+yawRange`。因为 `x0 ∈ [−yawRange, +yawRange]`，扫掠必然经过"命令 yaw = −x0"（此刻物理对准磁铁）。
+
+- 炮台本来就停在磁铁上时首帧即标定，**不会动**；
+- 标定成功、或扫满 `calibrationSweepSec` 仍未触发（缺磁铁 / 极性反 / 未接传感器）即结束，恢复上层目标；
+- 中途标定或超时都会作废目标死区 latch 并清控制器历史，避免零位跳变被 SVA 前馈放大成满功率脉冲；
+- 台架整定（`TurretYawTest` / `TurretManualTest`）建议把 `calibrationSweepSec` 设 0，否则前 2 s 目标会被扫掠接管。
+
+**降级路径**：
+
+- 配置里没有 `magnet` 数字口 → `YawController` 构造时捕获异常，不标定，零位一直沿用 `yawZeroTicks`（回到手动回正流程）；
+- `RobotPosition` 不存在（只测炮台的 OpMode）→ 预设 y 退回 `magnetYawRad`，标定照常进行。
+
+| 参数 | 默认 | 作用 |
+| --- | --- | --- |
+| `YawController.magnetYawRad` | 0 | **实际 y**：磁铁安装角（手测）；磁铁在机械零位时为 0 |
+| `YawController.calibrationSweepSec` | 2.0 s | 未标定时启动慢扫时长；0 = 关闭 |
+| `MagnetSensor.confirmFrames` | 2 | 磁信号去抖帧数；1 = 不去抖 |
+| `MagnetSensor.presetToleranceRad` | 1° | 预设 y 与磁铁安装角的容差（防误用） |
+| `MagnetSensorHardware.detectedOnState` | true | "检测到磁"对应的原始电平（极性），Dashboard 可调 |
+
+**注意**：
+
+- `Yaw magnet calibrated=false` 表示还没标定：此时 `x0` / `yawZeroTicks` 仍是初值，指向可能整体偏，但控制不会失效（慢扫结束后照常跟目标）。
+- 标定结果**不持久化**：每个 OpMode 重新 Init 都要重标；炮台机械位置没变时旧零位其实仍有效。
+- 标定发生在检测区内；若此刻正在发射，窗口内每帧会 `controller.reset()`（清积分与前馈参考），炮台短时只剩 P 项。
+
 ---
 
 ## 8. 飞轮速度环
@@ -469,9 +530,17 @@ OpMode：`TurretTickTest`（[文件](file:///F:/github/BIOBUZZ/TeamCode/src/main
 标定量：
 
 1. **`tickPerRad`**：A 清零 → 手动转一个**已知角度** Δ（建议 ≥ 90°，用角度尺或场地贴线）→ 读累计 tick `T` → `tickPerRad = T / toRadians(Δ)`。**把符号一并写对**：`yaw` 逆时针为正，若逆时针转时 `T` 为负，则 `tickPerRad` 就应取**负值**（如实测顺时针 1/4 圈 = +870 tick → `tickPerRad = 870/(−π/2) ≈ −553.9`）。`tickPerRad` 只描述"tick↔yaw"的映射，方向开关 `motorReversed` 只在保证"正功率→tick 增加"（闭环稳定）时使用，二者不要混用。
-2. **`yawZeroTicks`**：把炮台摆到机械上 `yaw = 0`（两发射器平行朝车头）→ A 清零或直接读 tick。
+2. **`yawZeroTicks`**：有磁传感器时**不必手动回正**——§7.5 的磁标定会在运行中自动更新；配置里的初值只用于"尚未完成磁标定"的阶段。没有 `magnet` 数字口（或 `calibrationSweepSec = 0` 且目标不经过磁铁）时仍需手动：把炮台摆到机械上 `yaw = 0`（两发射器平行朝车头）→ A 清零或直接读 tick。
 3. **`pitchMin` / `pitchMax`**：扫俯仰舵机全行程，记录舵机不打滑、不顶死两端的位置。
 4. **`triggerOnPos` / `triggerOffPos`**：扫扳机舵机，记录"完全释放（能过球）"与"完全挡住"两端。
+
+**磁标定验收（有磁传感器时）**：
+
+1. 先用 `MagneticSensorTest` 观察 `Raw` 电平，把 `MagnetSensorHardware.detectedOnState` 设成"有磁"时的电平；
+2. 核对 `YawController.magnetYawRad`：磁铁装在炮台机械零位（两发射器朝车头）时为 0，否则填实测安装角；
+3. 把炮台**停在磁铁上**再启动：遥测应在 1~2 帧后 `Yaw magnet calibrated = true`，且 `Yaw current (deg)` ≈ `magnetYawRad`；
+4. 把炮台**停在远离磁铁处**再启动：应看到 `Yaw calibrate sweep = true` 持续约 `calibrationSweepSec` 秒，随后 `Yaw magnet calibrated = true`；
+5. 若一直 `calibrated = false`：先看 `Yaw magnet detected` / `Yaw magnet raw`，判极性、接线与设备名（`magnet`）。
 
 舵机**没有位置反馈**，以上全部靠目视 + 试射确认。
 
@@ -656,6 +725,12 @@ OpMode：[TeleOpMainBase](file:///F:/github/BIOBUZZ/TeamCode/src/main/java/org/f
 | `Yaw on target` | 到位判据（连续 3 帧） |
 | `Yaw seam error (deg)` | 折返抑制残差（未抑制为 0） |
 | `Yaw ticks` | 编码器读数 |
+| `Yaw zero ticks` / `Yaw encoder offset x0 (deg)` | 当前零位（tick）与初始角 x0（度） |
+| `Yaw magnet detected` / `Yaw magnet raw` | 去抖后的磁检测 / 原始数字电平（判极性用） |
+| `Yaw magnet matched` | 本帧是否"磁触发且在预设 y 上" |
+| `Yaw magnet calibrated` / `Yaw calibrated` | 是否已完成过至少一次磁标定 |
+| `Yaw magnet window frames` | 当前触发窗口内的采样帧数（均值样本数） |
+| `Yaw calibrate sweep` | 本帧是否处于启动慢扫 |
 | `AutoYaw target (deg)` | 平分后的自动平转目标 |
 | `AutoYaw feasible` | 目标是否在 ±`yawRange` 内且夹角未退化 |
 | `AutoYaw spread (deg)` | 两发射器方位角夹角（超过 `maxShooterYawSpread` 即判不可行） |
@@ -692,6 +767,11 @@ OpMode：[TeleOpMainBase](file:///F:/github/BIOBUZZ/TeamCode/src/main/java/org/f
 | 目标贴近底盘正后方时永远 `ready = false` | 折返抑制窗口 0.1 rad > 到位容差 0.02 rad，物理偏差在 0.02~0.1 rad 时既不转向也不判到位（§7.3） | 属预期行为；转动底盘让目标离开正后方窗口 |
 | 同一目标从左右两侧靠近，停的落点不一致 | 目标恒定时 S 项归零，只剩 `kP·e` 抗摩擦，静差方向取决于最后运动方向（§7.2 第 1 点） | 参数无法消除；需 setpoint 平滑/规划，或接受 ~0.5° 的方向性偏差 |
 | 电池电压正常、机构也在转，但永不自动发射 | `pitchModels` 为空（或未填标定值）→ 解算速度 0 → `targetSpeed == 0` → `isReady()` 恒假 | 填档位表（第 4 步），或先用强制释放验证机构 |
+| 一直 `Yaw magnet calibrated = false`，炮台也不扫 | 配置里没有 `magnet` 数字口（降级为 null）；`calibrationSweepSec = 0`；磁铁不在 ±`yawRange` 行程内 | 看 `Yaw magnet detected`；给配置加名为 `magnet` 的 Digital Device；把 `calibrationSweepSec` 设回 2.0 |
+| 磁铁明明在，`Yaw magnet detected` 不随炮台经过而翻转 | 极性与 `detectedOnState` 相反；设备名不符；接的是模拟口 | 用 `MagneticSensorTest` 看 `Raw` 后改 `MagnetSensorHardware.detectedOnState`；确认配置为 Digital Device 且名为 `magnet` |
+| 标定后 `Yaw current` 与 `magnetYawRad` 差 2°~5° | 快速掠过磁铁、窗口采样太少；或 `magnetYawRad` 填错；或 `confirmFrames` 太大导致窗口只剩少数帧 | 慢速经过磁铁重标；核对安装角；`confirmFrames` 保持 2 |
+| 开赛前 2 s 炮台自己左右扫 | 未标定触发 `calibrationSweepSec` 启动慢扫（§7.5） | 属预期；炮台本来停在磁铁上时不会扫；台架测试把 `calibrationSweepSec` 设 0 |
+| 改了 `magnetYawRad` 但标定结果没变 | `Turret` 只在 update 时同步预设 y；且标定只在磁触发那几帧生效，改完需重新经过磁铁 | 让炮台重新经过一次磁铁，或重启 OpMode 后停在磁铁上启动 |
 
 ---
 
@@ -718,6 +798,7 @@ OpMode：[TeleOpMainBase](file:///F:/github/BIOBUZZ/TeamCode/src/main/java/org/f
 - `TurretPrompt.md`：`Shooter` 由 PIDSVA 改为 `FlywheelCalculator`，补 `solve` / `setTrigger` / `getMinPitch` / `getMaxPitch` 与完整 `Params` 字段；补 `updateManual` 的语义。
 - `AutoAimPrompt.md`：补 `speedDeadband`、`pitchSwitchMargin` 两处滞回的必要性、空档位表的后果、档位表排序与重叠契约。
 - `TurretTestPrompt.md`：`TurretManualTest` 的仰角改为 Dashboard 设置（与代码一致），补 右 trigger = intake。
+- 2026-12 磁标定：§1 部件表补 `YawControl` / `MagnetSensor` 两层与 `magnet` 器件；§7.1 改为"目标换算与初始角 x0"（`y = x + x0`，`yawZeroTicks` 可由磁标定自动更新）；新增 §7.5 磁标定（数据流、三类量、窗口均值、去抖、启动慢扫、降级、参数表）；§9 第 1 步补磁标定验收；§11 补磁遥测字段；§12 补 5 条排查项。
 
 ### 2026-11 缺陷修复（P0/P1）
 

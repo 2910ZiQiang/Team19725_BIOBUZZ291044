@@ -82,7 +82,7 @@ public class TurretYawTest extends LinearOpMode {
                     Math.toDegrees(targetYaw - yawController.getCurrentYaw()));
             telemetry.addData("Yaw power", "%.4f", yawController.getPower());
             telemetry.addData("Yaw on target", yawController.isOnTarget());
-            telemetry.addData("Yaw ticks", yawController.motor.getCurrentPosition());
+            telemetry.addData("Yaw ticks", yawController.getEncoderTicks());
             telemetry.addData("angleStepDeg", angleStepDeg);
             telemetry.update();
         }

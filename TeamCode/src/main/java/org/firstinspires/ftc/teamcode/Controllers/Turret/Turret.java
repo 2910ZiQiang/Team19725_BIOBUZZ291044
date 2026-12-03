@@ -83,6 +83,12 @@ public class Turret {
      */
     public static double maxShooterYawSpread = Math.PI / 2;
 
+    /**
+     * init 回正：整体最长用时（秒），由 OpMode 的 init 循环使用。
+     * 必须大于 {@link YawController#calibrationSweepSec}（慢扫一整程的时长），留出标定与回中余量。
+     */
+    public static double homingTotalTimeoutSec = 3.5;
+
     // ==================== 器件名 ====================
 
     private static final String BIG_MOTOR = "shooterBig";
@@ -203,6 +209,7 @@ public class Turret {
                             boolean triggerBig, boolean triggerSmall) {
         aimSource = AimSource.NONE;
         clearAutoFireState();
+        syncYawPreset();
 
         boolean yawReady = yawController.update(yaw);
         boolean bigReady = shooterBig.update(speedBig, pitchBig, triggerBig);
@@ -238,6 +245,8 @@ public class Turret {
                             boolean forceReleaseBig, boolean forceReleaseSmall) {
         aimSource = AimSource.AUTO;
         autoPreloadEnabled = preload;
+        // 磁标定用的预设 y（实际 y = 磁铁安装角）由本层写入 RobotPosition，磁传感器/解算器只读
+        syncYawPreset();
         // 自动模式的扳机完全由 TriggerGate 管理：清掉手动边沿基准，
         // 避免"切自动前手动仍按着"在切回手动时被误判成下降沿（未发射却清零球道计数）
         lastTriggerBig = false;
@@ -285,6 +294,9 @@ public class Turret {
             autoYawFeasible = Math.abs(autoYawTarget) <= YawController.yawRange;
         }
         boolean yawReady = yawController.update(autoYawTarget);
+        // 未标定禁射：磁标定完成前零位未知，绝对瞄准的指向不可信，一律不自动扣扳机。
+        // 强制释放属应急通路（无视就绪与平转），仍按原语义不受该判据限制。
+        boolean yawCalibrated = yawController.isYawCalibrated();
 
         autoInNoShootArea = HypParams.NoShootArea != null
                 && HypParams.NoShootArea.Contains(pose.position.x, pose.position.y);
@@ -297,12 +309,13 @@ public class Turret {
         boolean bigReady = shooterBig.updateMechanisms(bigTarget.speed, bigTarget.pitch);
         boolean smallReady = shooterSmall.updateMechanisms(smallTarget.speed, smallTarget.pitch);
 
-        boolean bigCanFire = autoYawFeasible && yawReady && bigReady;
-        boolean smallCanFire = autoYawFeasible && yawReady && smallReady;
+        boolean bigCanFire = yawCalibrated && autoYawFeasible && yawReady && bigReady;
+        boolean smallCanFire = yawCalibrated && autoYawFeasible && yawReady && smallReady;
 
         // ---- 扳机释放 + 最短保持（语义见 TriggerGate：强制释放 > 取消允许/不可行 > 到位 > 保持窗口）----
-        // 窗口只吸收"转速/俯仰就绪"的抖动，续开仍要求指向有效（yawHoldOk），不吸收指向失效。
-        boolean yawHoldOk = autoYawFeasible && yawReady;
+        // 窗口只吸收"转速/俯仰就绪"的抖动，续开仍要求指向有效（yawHoldOk），不吸收指向失效；
+        // 零位未标定同样计入 yawHoldOk，避免已开扳机在未标定时继续出球。
+        boolean yawHoldOk = yawCalibrated && autoYawFeasible && yawReady;
         double nowSec = seconds();
         bigGate.update(forceReleaseBig, allowFire, autoYawFeasible, bigCanFire,
                 yawHoldOk, nowSec, fireHoldTime);
@@ -334,6 +347,15 @@ public class Turret {
     /** @return 当前模式被维持的角度（弧度）；REL 为车体相对 yaw（饱和在 ±yawRange），ABS 为场地绝对朝向，GOAL 为相对球门方位偏差 */
     public double getManualAngle() {
         return manualAngle;
+    }
+
+    /**
+     * @return 平转角零位是否可用于绝对瞄准/自动发射：磁标定完成，或配置里没有磁传感器。
+     *         自动路径已在 {@link #update(boolean, boolean, boolean, boolean)} 内用它门控扳机；
+     *         手动路径不强制，需要时由 OpMode 读取本接口自行决定。
+     */
+    public boolean isYawCalibrated() {
+        return yawController.isYawCalibrated();
     }
 
     /**
@@ -402,6 +424,7 @@ public class Turret {
                                   boolean triggerBig, boolean triggerSmall) {
         aimSource = AimSource.MANUAL;
         clearAutoFireState();
+        syncYawPreset();
 
         double now = seconds();
         double dt = (lastManualTime == 0) ? 0.02 : (now - lastManualTime);
@@ -438,6 +461,47 @@ public class Turret {
         lastTriggerSmall = triggerSmall;
 
         return new FireReady(yawReady && bigReady, yawReady && smallReady);
+    }
+
+    /**
+     * init 回正的一步（非阻塞）：推进平转更新，让 {@link YawController} 的启动慢扫
+     * （未标定时用 ±{@code yawRange} 全行程扫掠代替上层目标，见
+     * {@link YawController#calibrationSweepSec}）在 init 阶段完成，从而在开赛前测出 x0。
+     *
+     * <p><b>用法</b>：在 OpMode 的 init 阶段（{@code waitForStart()} 之前）每帧调用并 sleep，
+     * 直到返回 true 或超过 {@link #homingTotalTimeoutSec}；随后调用
+     * {@link #finishYawHoming()} 结束慢扫，避免开赛后炮台再自己扫动。
+     *
+     * <p>目标取 0：扫掠结束后炮台回到车头方向；中途标定成功时慢扫立即交还目标，
+     * 炮台直接朝 0 收中。
+     *
+     * <p>失败（磁铁缺失 / 极性反 / 传感器未接）时返回 false，由 OpMode 超时退出；
+     * 自动发射保持被门控，可用 GP2.RB 强制释放。
+     *
+     * @return true = 零位已可用（已标定，或配置里没有磁传感器）
+     */
+    public boolean homeYawStep() {
+        if (yawController.isYawCalibrated()) {
+            return true;
+        }
+        // 慢扫被关闭（calibrationSweepSec <= 0）时 init 回正无事可做：直接结束本次流程，
+        // 由 OpMode 的遥测显示"未标定"，不要再空等到超时
+        if (YawController.calibrationSweepSec <= 0) {
+            return true;
+        }
+        // init 阶段没有主循环 update，预设 y 必须在这里补写，否则解算器只能用 magnetYawRad 回退值
+        syncYawPreset();
+        yawController.update(0.0);
+        return yawController.isYawCalibrated();
+    }
+
+    /**
+     * 结束 init 回正：把启动慢扫标记为已完成。之后即使仍未标定也不再自动扫动
+     * （自动发射保持被门控，只能 GP2.RB 强制释放），符合"只在经过磁铁时重标"的策略。
+     * 必须在 init 回正循环结束后调用，且应在 {@link #stop()} 之后调用。
+     */
+    public void finishYawHoming() {
+        yawController.finishStartupSweep();
     }
 
     /** 发射结束：清空球道计数（无定位 / 无光电门时静默跳过） */
@@ -547,6 +611,26 @@ public class Turret {
     /** @return 最近一次 update() 之前直接用编码器实测的平转角（供首帧初始化） */
     private double measuredYaw() {
         return yawController.getMeasuredYaw();
+    }
+
+    /**
+     * 把磁标定用的预设 y——磁传感器触发时炮台的<b>实际</b>平转角（人工预先测出的磁铁安装角，
+     * 见 {@link YawController#magnetYawRad}）——写入 {@link RobotPosition}。
+     * 注意它<b>不是</b>本帧下发的目标 y：目标 y 只用于"配 x0 算目标 x"，
+     * 实际 y 只用于"配实际 x 算 x0"。
+     *
+     * <p>RobotPosition 尚未初始化（如只测炮台的 OpMode）时静默跳过：解算器会退回
+     * {@link YawController#magnetYawRad}，标定照常进行。
+     *
+     * <p>写入值与磁铁安装角是同一个常量，因此 {@code MagnetSensor.presetToleranceRad}
+     * 这道校验在本工程内恒通过——它只用于拦截"有人把目标 y 或别的角写进预设"的误用；
+     * 不要把本方法改成写入本帧目标 y，否则 x0 会被目标角污染。
+     */
+    private static void syncYawPreset() {
+        RobotPosition robotPosition = RobotPosition.getInstanceOrNull();
+        if (robotPosition != null) {
+            robotPosition.setTurretYawPreset(YawController.magnetYawRad);
+        }
     }
 
     private static Pose2d poseOrNull() {
