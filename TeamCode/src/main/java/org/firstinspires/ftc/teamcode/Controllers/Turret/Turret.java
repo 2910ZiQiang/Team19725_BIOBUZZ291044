@@ -44,15 +44,15 @@ public class Turret {
     /**
      * 大球发射器旋转中心在地面的投影，在相对坐标系中的坐标（英寸）。
      * 相对坐标系（RoadRunner）：x 指向车头，y 指向车体左侧。
-     * 自动瞄准解算发射器实际位置时使用。todo: 实机标定。
+     * 自动瞄准解算发射器实际位置时使用。
      */
-    public static Vector2D RelPosBig = new Vector2D(0, 0);
+    public static Vector2D RelPosBig = new Vector2D(-2.362, -4.173);
 
     /**
      * 小球发射器旋转中心在地面的投影，在相对坐标系中的坐标（英寸）。
-     * 自动瞄准解算发射器实际位置时使用。todo: 实机标定。
+     * 自动瞄准解算发射器实际位置时使用。
      */
-    public static Vector2D RelPosSmall = new Vector2D(0, 0);
+    public static Vector2D RelPosSmall = new Vector2D(-2.362, 4.567);
 
     /**
      * 自动发射时扳机的最短连续释放时间 (秒)。
@@ -493,10 +493,11 @@ public class Turret {
      *   <li>REL：被维持量本身就是相对 yaw，必须<b>饱和钳制</b>（{@code manualAngle ∈ ±yawRange}），
      *       不能折叠到另一端，否则越过限位一步就会让炮台反向整圈扫回、且推杆方向反转；</li>
      *   <li>ABS / GOAL：被维持量是场地角 / 球门偏差，先按 θ（或 goalYaw）折算成相对 yaw，
-     *       取 (-π, π] 内表示后钳制；<b>输出一旦被钳制（含 2π 折算）就把被维持量回写为
-     *       输出对应的等价表示</b>——回写值与原值只可能相差 2π 的整数倍，锁定朝向与偏差
-     *       语义都不变；不回写则用户顶在限位继续推杆会把状态越积越远，反向推杆先要
-     *       "消化"这段累积量，表现为一段无响应的死区；</li>
+     *       取 (-π, π] 内表示后钳制作为<b>输出</b>；被维持量只回写 2π 折算
+     *       （{@code manualAngle = normalize(raw) − offset}），<b>不吸收钳制量</b>。
+     *       若像 REL 那样把状态改写成钳制后的输出，一旦期望相对 yaw 超出 ±yawRange，
+     *       锁定的场地朝向就被永久改写为限位方向——表现为「ABS 模式锁不住绝对方向」，
+     *       车体转回可达区间后炮台也指向错误方向。归一后状态每帧有界，不会无限累积；</li>
      *   <li>ABS/GOAL 缺定位时被维持量语义不是相对 yaw，只折算并钳制输出、不写回状态。</li>
      * </ul>
      * 不采用「叠加 2π 选最近分支」：硬限位下分支值超出机械行程，钳制后会指向错误方向。
@@ -517,11 +518,15 @@ public class Turret {
             // ABS/GOAL 缺定位：状态语义不是相对 yaw（可能停在其它 2π 分支），折算后钳制输出、不写回状态
             return clampToRange(manualAngle, range);
         }
-        double out = clampToRange(manualAngle + offset, range);
-        // 状态跟随本帧输出：out − offset 与原 manualAngle 只差 2π 整数倍，锁定语义不变；
-        // 不回写则顶在限位继续推杆会把累积量越积越远，反向推杆先要"消化"，形成死区
+        double raw = manualAngle + offset;
+        double out = clampToRange(raw, range);
+        // 只消去 2π 歧义，<b>不吸收钳制量</b>：ABS/GOAL 维持的是场地朝向 / 球门偏差，
+        // 若回写被钳制的输出（out − offset），一旦期望相对 yaw 超出 ±yawRange，
+        // 锁定朝向就会被永久改写成限位对应的方向（REL 的"饱和"语义在 ABS 下等于丢失锁定）。
+        // normalize(raw) − offset 与 manualAngle 只差 2π 整数倍，被维持量语义不变，
+        // 且状态每帧被归一，不会因顶住限位而无限累积。
         if (Double.isFinite(out)) {
-            manualAngle = out - offset;
+            manualAngle = Vector2D.normalizeAngle(raw) - offset;
         }
         return out;
     }

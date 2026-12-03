@@ -23,6 +23,12 @@ import java.util.List;
  * <p>在 telemetry 实时显示 Limelight MegaTag1 的全局位姿与质量指标。
  * 按下手柄 <b>A</b> 键后，开始记录一段时长内的有效位姿，结束后计算
  * 均值（位置取算术平均，朝向取圆周平均）并显示在 telemetry。
+ *
+ * <p><b>防跳变测试</b>：逐帧计算 MT1 修正位姿与上一帧的差量，并按本帧
+ * {@link MT1Localizer#isEkfUpdateRejected()}（HIVE 读数为 MIDDLE，或扫到 HIVE 估算侧的对侧 TAG）
+ * 分类统计「接受帧 / 拒收帧」各自的跳变次数与最大步长。
+ * 预期现象：拒收帧上可能出现大跳变，但接受帧不应出现跳变；
+ * 同时拒收帧仍照常输出 hive 倾角与状态。按 <b>B</b> 清零统计。
  */
 @Config
 @TeleOp(name = "MT1 Test", group = "Vision")
@@ -32,6 +38,10 @@ public class MT1Test extends LinearOpMode {
     public static int RECORDING_DURATION_MS = 2000;
     /** 测试团队颜色 */
     public static TeamColor teamColor = TeamColor.RED;
+    /** 判定「位姿跳变」的相邻帧位置差阈值 (in) */
+    public static double JUMP_POS_IN = 3.0;
+    /** 判定「位姿跳变」的相邻帧朝向差阈值 (deg) */
+    public static double JUMP_YAW_DEG = 5.0;
 
     private MT1Localizer mt1;
 
@@ -43,6 +53,18 @@ public class MT1Test extends LinearOpMode {
     // ---- 均值结果缓存 ----
     private boolean hasMean = false;
     private double meanX = 0, meanY = 0, meanHeading = 0;
+
+    // ---- 防跳变测试：逐帧差分状态 ----
+    private boolean hasLastFrame = false;
+    private double lastXIn, lastYIn, lastYawDeg;
+    private double lastDeltaPosIn = 0;
+    private double lastDeltaYawDeg = 0;
+    private int acceptedFrames = 0;
+    private int rejectedFrames = 0;
+    private int acceptedJumps = 0;
+    private int rejectedJumps = 0;
+    private double maxStepAcceptedIn = 0;
+    private double maxStepRejectedIn = 0;
 
     @Override
     public void runOpMode() throws InterruptedException {
@@ -57,6 +79,7 @@ public class MT1Test extends LinearOpMode {
         telemetry.addLine("MT1 Test Ready");
         
         telemetry.addLine("A: record pose for " + RECORDING_DURATION_MS + " ms, then average");
+        telemetry.addLine("B: reset anti-jump statistics");
         telemetry.update();
 
         waitForStart();
@@ -73,6 +96,8 @@ public class MT1Test extends LinearOpMode {
 
             mt1.update();
             Pose2d pose = mt1.getPose();
+            // 防跳变测试：逐帧差分并按「接受 / 拒收」分类累计
+            updateJumpStats();
 
             // ---- 实时位姿显示 ----
             telemetry.addLine("--- Real-time Pose ---");
@@ -109,6 +134,25 @@ public class MT1Test extends LinearOpMode {
             telemetry.addData("ΔHeading (deg)", "%.2f",
                     Math.toDegrees(pose.heading.toDouble() - rawPose.heading.toDouble()));
 
+            // ---- 防跳变测试 (isEkfUpdateRejected 门控) ----
+            telemetry.addLine();
+            telemetry.addLine("--- Anti-Jump Test ---");
+            telemetry.addData("EKF update rejected", mt1.isEkfUpdateRejected()
+                    ? (mt1.getHiveState() == MT1Localizer.HiveState.MIDDLE
+                        ? "YES (middle)" : "YES (opposite-side tag)")
+                    : "no");
+            telemetry.addData("Hive output while rejected", mt1.isEkfUpdateRejected()
+                    ? mt1.getHiveState() + " / " + String.format("%.2f", Math.toDegrees(mt1.getHiveAngle())) + " deg"
+                    : "-");
+            telemetry.addData("Frame Δpos / Δyaw", "%.2f in / %.2f deg",
+                    lastDeltaPosIn, lastDeltaYawDeg);
+            telemetry.addData("Jump rule", "> %.1f in or > %.1f deg", JUMP_POS_IN, JUMP_YAW_DEG);
+            telemetry.addData("Accepted frames / jumps", "%d / %d", acceptedFrames, acceptedJumps);
+            telemetry.addData("Rejected frames / jumps", "%d / %d", rejectedFrames, rejectedJumps);
+            telemetry.addData("Max step accepted / rejected (in)", "%.2f / %.2f",
+                    maxStepAcceptedIn, maxStepRejectedIn);
+            telemetry.addLine("B: reset anti-jump stats");
+
             // ---- A 键边沿触发：开始记录 ----
             boolean a = gamepad1.a;
             if (a && !prevA && !isRecording) {
@@ -117,6 +161,11 @@ public class MT1Test extends LinearOpMode {
                 samples.clear();
             }
             prevA = a;
+
+            // ---- B 键：清零防跳变统计 ----
+            if (gamepad1.bWasPressed()) {
+                resetJumpStats();
+            }
 
             // ---- 记录期间收集有效位姿 ----
             if (isRecording) {
@@ -167,6 +216,80 @@ public class MT1Test extends LinearOpMode {
             }
             FtcDashboard.getInstance().sendTelemetryPacket(packet);
         }
+    }
+
+    /**
+     * 防跳变测试：与上一帧成功解算的修正位姿做差，按本帧
+     * {@link MT1Localizer#isEkfUpdateRejected()} 分类累计跳变次数与最大步长。
+     *
+     * <p>只比较连续两帧都 {@code isHiveEstimated()} 的位姿，避免「原始位姿 ↔ 修正位姿」
+     * 的切换被误判为跳变；中途断帧会清空基准，不跨断帧计算。
+     *
+     * <p>判据：Δpos &gt; {@link #JUMP_POS_IN} 或 |Δyaw| &gt; {@link #JUMP_YAW_DEG} 记一次跳变。
+     * 拒收帧上的跳变属预期（该帧位姿不进入 EKF），真正需要关注的是「接受帧」上的跳变。
+     */
+    private void updateJumpStats() {
+        if (!mt1.isValid() || !mt1.isHiveEstimated()) {
+            hasLastFrame = false;
+            return;
+        }
+        Pose2d pose = mt1.getPose();
+        double x = pose.position.x;
+        double y = pose.position.y;
+        double yawDeg = Math.toDegrees(pose.heading.toDouble());
+
+        if (!hasLastFrame) {
+            lastXIn = x;
+            lastYIn = y;
+            lastYawDeg = yawDeg;
+            lastDeltaPosIn = 0;
+            lastDeltaYawDeg = 0;
+            hasLastFrame = true;
+            return;
+        }
+
+        lastDeltaPosIn = Math.hypot(x - lastXIn, y - lastYIn);
+        lastDeltaYawDeg = Math.abs(normalizeDeg(yawDeg - lastYawDeg));
+        lastXIn = x;
+        lastYIn = y;
+        lastYawDeg = yawDeg;
+
+        boolean jump = lastDeltaPosIn > JUMP_POS_IN || lastDeltaYawDeg > JUMP_YAW_DEG;
+        if (mt1.isEkfUpdateRejected()) {
+            rejectedFrames++;
+            maxStepRejectedIn = Math.max(maxStepRejectedIn, lastDeltaPosIn);
+            if (jump) {
+                rejectedJumps++;
+            }
+        } else {
+            acceptedFrames++;
+            maxStepAcceptedIn = Math.max(maxStepAcceptedIn, lastDeltaPosIn);
+            if (jump) {
+                acceptedJumps++;
+            }
+        }
+    }
+
+    /** 清零防跳变统计与逐帧差分基准（B 键）。 */
+    private void resetJumpStats() {
+        hasLastFrame = false;
+        acceptedFrames = 0;
+        rejectedFrames = 0;
+        acceptedJumps = 0;
+        rejectedJumps = 0;
+        maxStepAcceptedIn = 0;
+        maxStepRejectedIn = 0;
+        lastDeltaPosIn = 0;
+        lastDeltaYawDeg = 0;
+    }
+
+    /** 角度归一化到 [-180, 180)。 */
+    private static double normalizeDeg(double deg) {
+        double d = (deg + 180.0) % 360.0;
+        if (d < 0) {
+            d += 360.0;
+        }
+        return d - 180.0;
     }
 
     /** 计算并缓存均值：位置算术平均，朝向圆周平均。 */

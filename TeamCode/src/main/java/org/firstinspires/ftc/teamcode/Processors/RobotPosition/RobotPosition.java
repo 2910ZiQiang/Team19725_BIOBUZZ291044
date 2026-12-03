@@ -17,11 +17,13 @@ import org.firstinspires.ftc.robotcore.external.navigation.YawPitchRollAngles;
 import org.firstinspires.ftc.teamcode.Parameter.TeamColor;
 import org.firstinspires.ftc.teamcode.Processors.FusionLocalizer.AdaptiveEKFLocalizer;
 import org.firstinspires.ftc.teamcode.Processors.Sensors.BallCounter;
+import org.firstinspires.ftc.teamcode.Processors.Sensors.BreakBeamSensor;
 import org.firstinspires.ftc.teamcode.Processors.VisionLocalizer.MT1Localizer;
 import org.firstinspires.ftc.teamcode.RoadRunner.MecanumDrive;
 import org.firstinspires.ftc.teamcode.utility.Geometry.ConvexPolygon;
 import org.firstinspires.ftc.teamcode.Parameter.HypParams;
 import org.firstinspires.ftc.teamcode.utility.filter.EMA;
+import org.firstinspires.ftc.teamcode.utility.DashboardFieldPublisher;
 //负责除视觉以外的所有状态估计
 @Config
 public class RobotPosition {
@@ -66,8 +68,12 @@ public class RobotPosition {
     /** 球道计数器（对射光电门上升沿计数，reset 时清零），对外只做透传 */
     private BallCounter ballCounter;
 
-    /** 当前球道方向，由 Sweeper 写入；update() 无参数，使用本字段向下传。 */
-    private int ballLaneMode = BallCounter.MODE_INTAKE;
+    /**
+     * 本帧计数方向：由 {@code Sweeper.update()} 依据<b>实际下发</b>的电机指令通过
+     * {@link #setBallMode(int)} 写入，在 {@link #update()} 中随「更新下级」一起传给
+     * BallCounter。初值为进球模式；未设置时沿用上一次方向。
+     */
+    private int ballMode = BallCounter.MODE_INTAKE;
 
     /** 球道光电门在机器人配置中的设备名 */
     private static final String BREAK_BEAM_NAME = "breakBeam";
@@ -115,6 +121,9 @@ public class RobotPosition {
 
         instance.currentPose = initpose != null ? initpose : new Pose2d(0,0,0);
 
+        // --- 每次 init 清空 Dashboard 轨迹历史，避免上一局的灰色 polyline 残留 ---
+        DashboardFieldPublisher.reset();
+
         // ---- 球门选择：保存队伍颜色并刷新默认球门（AudienceUp） ----
         instance.teamColor = (teamColor != null) ? teamColor : TeamColor.RED;
         instance.goalDown = false;
@@ -159,18 +168,7 @@ public class RobotPosition {
         currentPose = pose;
     }
 
-    /**
-     * 由 Sweeper 在 setEat / setOutput / setGiveArtifact 时写入球道方向。
-     * OpMode 不需要知道这个方向，update() 保持无参数。
-     */
-    public void setBallLaneMode(int mode) {
-        if (mode != BallCounter.MODE_INTAKE && mode != BallCounter.MODE_OUTPUT) {
-            throw new IllegalArgumentException("invalid ball lane mode: " + mode);
-        }
-        ballLaneMode = mode;
-    }
-
-    /** 无参数更新：推进定位，并把当前 ballLaneMode 向下传给 BallCounter。 */
+    // 每帧调用：推进融合定位器并返回当前位姿
     public Pose2d update() {
         // 唯一推进点：每帧只调用一次，避免同一帧的视觉观测被重复计入 EKF
         // （MecanumDrive 的轨迹 / 转向 Action 内部已改为复用本帧结果）
@@ -204,10 +202,15 @@ public class RobotPosition {
 
         currentPose = drive.localizer.getPose();
         // 球道计数：本类每帧「更新」其下级 BallCounter（见球道计数架构图），
+        // 并把本帧的吸/吐方向一并传下去（进球 +1 / 出球 -1）；
         // 光电门采样只在这里发生一次，getBallCount() 只读缓存值
         if (ballCounter != null) {
-            ballCounter.update(ballLaneMode);
+            ballCounter.update(ballMode);
         }
+
+        // --- 每帧发布 FTC Dashboard Field overlay + 速度遥测 ---
+        // 所有 OpMode 都在主循环里调用一次本方法，因此这一行即覆盖全部自动/手动 OpMode
+        DashboardFieldPublisher.publish(currentPose, currentVelocity2d, getVx(), getVy());
 
         return currentPose;
     }
@@ -283,9 +286,23 @@ public class RobotPosition {
     public MT1Localizer.HiveState getHiveState(){return hiveState;}
     public double getOmega(){return currentVelocity2d.angVel;}
 
-    // ---- 球道计数透传（BallCounter：上升沿计数，reset 时清零） ----
+    // ---- 球道计数透传（BallCounter：进球上升沿 +1 / 出球下降沿 -1，reset 时重置为光路中的球数） ----
 
-    /** @return 球道内累计小球个数（进入上升沿 +1，退出下降沿 -1；reset 后重置为光路中的球数 0/1；无光电门时恒为 0） */
+    /**
+     * 设置本帧的吸/吐状态（透传给 BallCounter）。
+     * 由 {@code Sweeper.update()} 每帧在电机指令下发后调用（方向来自实际功率符号），
+     * OpMode 不再按手柄按键推断。由于 {@link #update()} 早于同一帧的
+     * {@code sweeper.update()}，该方向实际作用于<b>下一帧</b>的光电门采样。
+     *
+     * @param externalState {@link BallCounter#MODE_INTAKE}（进球 +1）
+     *                      、{@link BallCounter#MODE_OUTPUT}（出球 -1）
+     *                      或 {@link BallCounter#MODE_IDLE}（无请求，出球意图锁存逐帧衰减）
+     */
+    public void setBallMode(int externalState) {
+        this.ballMode = externalState;
+    }
+
+    /** @return 球道内累计小球个数（上升沿计数，resetBallCount 后重置为光路中的球数 0/1；无光电门时恒为 0） */
     public int getBallCount() {
         return ballCounter == null ? 0 : ballCounter.getCount();
     }
@@ -296,6 +313,14 @@ public class RobotPosition {
             return;
         }
         ballCounter.reset();
+    }
+
+    /**
+     * @return 球道光电门，供遥测读取原始/滤波电压与遮挡判定；未配置该模拟口时返回 {@code null}。
+     *         采样点固定在 {@link #update()} 链内，外部<b>只读</b>，不要调用其 {@code update()}。
+     */
+    public BreakBeamSensor getBreakBeam() {
+        return ballCounter == null ? null : ballCounter.getBreakBeam();
     }
 
     // ---- IMU 功能（原 IMUSensor.java 合并于此） ----

@@ -81,6 +81,9 @@ public class FlywheelRun extends LinearOpMode {
 
     private PrototypeShooter shooter;
 
+    /** 本次运行实际使用的那套参数（"BIG" / "SMALL"），供 Dashboard 自动选飞轮栏 */
+    private String sideName = "BIG";
+
     /** 上一次的方向键状态：-1 下 / 0 未按 / 1 上 */
     private int lastDir = 0;
 
@@ -96,6 +99,7 @@ public class FlywheelRun extends LinearOpMode {
 
         final boolean useSmall = "SMALL".equalsIgnoreCase(paramsSet);
         final FlywheelParams chosen = useSmall ? FlywheelParams.SMALL : FlywheelParams.BIG;
+        sideName = useSmall ? "SMALL" : "BIG";
         shooter = new PrototypeShooter(hardwareMap, telemetry, motorName, chosen);
         shooter.stop();
 
@@ -173,6 +177,7 @@ public class FlywheelRun extends LinearOpMode {
      */
     private void publishFlat() {
         FlywheelCalculator calc = shooter.getCalculator();
+        telemetry.addData("flywheel side", sideName);
         telemetry.addData("target", shooter.getTargetVelocity());
         telemetry.addData("velocity", shooter.getVelocity());
         telemetry.addData("duty", shooter.getDuty());
@@ -184,6 +189,10 @@ public class FlywheelRun extends LinearOpMode {
         telemetry.addData("iTerm", calc.getITerm());
         telemetry.addData("ffTerm", calc.getFfTerm());
         telemetry.addData("vscale", calc.getVScale());
+        // 母线电压两条腿：filt = 慢腿（电量估计），fast = 快腿（掉速期），forS = 本拍实际用的
+        telemetry.addData("vbus_filt", calc.getBusVoltageFiltered());
+        telemetry.addData("vbus_fast", calc.getBusVoltageFast());
+        telemetry.addData("vbus_for_s", calc.getBusVoltageForScale());
         telemetry.addData("iactive", calc.isIntegralActive() ? 1 : 0);
         telemetry.addData("settled", calc.isSettled() ? 1 : 0);
     }

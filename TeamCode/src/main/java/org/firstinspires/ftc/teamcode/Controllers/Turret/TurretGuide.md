@@ -39,10 +39,10 @@
 - 场地坐标系：原点在场地某固定点，`x`、`y` 为英寸，`heading`（记作 θ）为**车头朝向**，逆时针为正。
 - 车体相对坐标系：`x` 指向**车头**，`y` 指向**车体左侧**。
 - 平转角 `yaw`：`yaw = 0` 表示两个发射器朝向车头方向，**逆时针为正**。
-- 平转机械行程：`yaw ∈ [-yawRange, +yawRange]`，默认 `yawRange = π`，即**硬限位、只能转一圈**。任一物理指向在该区间内的表示是唯一的（折叠到 `(-π, π]`），所以代码中**不叠加 2π 分支**。
+- 平转机械行程：`yaw ∈ [-yawRange, +yawRange]`，默认 `yawRange = π/2`（即 **±90°**）。任一朝向在该区间内的表示是唯一的，所以代码中**不叠加 2π 分支**。
 - 角度归一化：`Vector2D.normalizeAngle(a)` 把角度折算到 `(-π, π]`。
 
-因为硬限位，`[-π, π]` 本身就是完整可达行程，超出部分会被饱和钳制（而不是折到另一侧）。
+因为硬限位在 ±90°，超出部分会被饱和钳制（而不是折到另一侧）；`+90°` 与 `−90°` 是相反朝向而非同一朝向，因此跨缝（`±π`）抑制逻辑在默认行程下不会触发。
 
 ---
 
@@ -135,12 +135,13 @@ BIG_PARAMS.pitchModels = new PitchModel[]{
 选择规则（[selectPitchModel](file:///F:/github/BIOBUZZ/TeamCode/src/main/java/org/firstinspires/ftc/teamcode/Controllers/Turret/Shooter.java#L388-L434)，三步）：
 
 1. **优先**：所有 `covers(d)`（`minRange ≤ d ≤ maxRange`）的档位中，取 `speedFor(d)` **转速最小**的一档（射程重叠区避免用高速档空耗）。
-2. **滞回**：若当前已选中的档位虽然不再是"最优"，但射程仍落在 `[minRange − pitchSwitchMargin, maxRange + pitchSwitchMargin]` 内，则**保持原档**（`pitchSwitchMargin = 5.0 in`）。目的是防止射程在档位边界抖动时，俯仰目标与转速目标逐帧跳变——那会不断重置 `pitchSettleTime` 计时与飞轮稳态计数，导致 `isReady()` 永远不成立。
+2. **滞回**：只在「射程**已越出**当前档区间、但还没超出 `pitchSwitchMargin`」时保持原档（`pitchSwitchMargin = 5.0 in`）。区间**内**允许换到所需转速更小的档（2026-11 修正：旧实现把区间内也一并保持，使第 1 步的"取转速最小"在首次选档后基本失效，射程落在两档重叠区时永远不再切换）。目的是防止射程在档位边界抖动时，俯仰目标与转速目标逐帧跳变——那会不断重置 `pitchSettleTime` 计时与飞轮稳态计数，导致 `isReady()` 永远不成立。
 3. **无覆盖**：超出所有档位区间时，取**射程区间距离最近**的一档（距离定义为到最近端点的间隔）。
 
 **契约与陷阱**：
 
-- 表**必须按 `pitchPos` 升序**：`getMinPitch()` / `getMaxPitch()` 直接取 `models[0]` / `models[n-1]` 作为预载的两个安全姿态，未排序时静默给出错误仰角（代码中无断言）。
+- 表**不要求**按 `pitchPos` 排序：`getMinPitch()` / `getMaxPitch()` 取全表最小/最大值（2026-11 修正，旧实现直接取 `models[0]` / `models[n-1]`，排序错误会静默给出错误的预载安全姿态）。
+- 档位的 `pitchPos` 必须落在机械行程 `[pitchMin, pitchMax]` 内（实机为舵机全行程 **0~1**）：`solve()` 会把档位位置钳进该区间，越界填错不会下发到舵机，但**名义档位与真实姿态会不一致**，标定后仍需人工核对。
 - 允许射程区间**重叠**，重叠区按「所需转速最小」选档：占位表里第二档斜率更大，60~70 in 的重叠区会选中第一档（更低仰角），因此"距离越远仰角越高"的直觉在重叠区**不成立**。标定完成后需检查档位选择随距离是否连续。
 - **滞回只锁俯仰，不锁转速模型**：第 2 步保持旧档时，射程可能已越出该档的标定区间（最多 `pitchSwitchMargin = 5 in`）。因此 `solve()` 里查转速模型前会把射程**钳回区间端点**（`clampToModelInterval`），即"区间外取边界值"，**不做线性外推**——外推会得到未经标定的转速，偏大时还会顶到 `speedMax`，使 `isSettled()` 永不成立、该档位附近发不出去。
 
@@ -309,15 +310,15 @@ manualAngle \mathrel{+}= \omega \cdot \Delta t
 | 模式 | 被维持的量 `manualAngle` | 映射到车体相对 yaw | 越过限位的行为 |
 | --- | --- | --- | --- |
 | `RELATIVE` | 车体相对 yaw 本身 | 直接使用 | **饱和钳制**到 ±`yawRange` |
-| `ABSOLUTE` | 场地绝对朝向 | `out = clampToRange(manualAngle − θ)` | 输出钳制 + **回写状态** |
-| `GOAL` | 相对球门方位的偏差 | `out = clampToRange(bearing + manualAngle)` | 输出钳制 + **回写状态** |
+| `ABSOLUTE` | 场地绝对朝向 | `out = clampToRange(manualAngle − θ)` | 输出钳制 + **只回写 2π 折算** |
+| `GOAL` | 相对球门方位的偏差 | `out = clampToRange(bearing + manualAngle)` | 输出钳制 + **只回写 2π 折算** |
 
 `bearing = goalBodyYaw(pose, goal)`，即两个发射器指向球门的**劣角平分线**（与自动瞄准同一公式，但 [独立实现](file:///F:/github/BIOBUZZ/TeamCode/src/main/java/org/firstinspires/ftc/teamcode/Controllers/Turret/Turret.java#L548-L560)，不调用 `solve`，以免改写 `selectedModel` 档位滞回状态）。两者共用退化判据 `bisectorYaw`：两发射器方位夹角超过 `maxShooterYawSpread`（默认 90°）时和向量退化，此时**保持上一帧有效方位**；从未有效（进入 GOAL 首帧即退化）则把当前平转目标**锁存**为基准，此后不再回读 `getTargetYaw()`。不能每帧回读：它正是本函数返回值经 `clampManualAngle` 钳制后的结果，会形成 `bearing ← 上一帧输出` 正反馈——GOAL 模式每帧把 `manualAngle` 回写为 `out − bearing` 使偏移量被锁定不再吸收，摇杆回中后目标仍按该偏移量逐帧自增并撞向 ±`yawRange`。锁存后 `bearing` 为常量，退化为 `T = C + m`，只有摇杆能改变目标。这样不会把球门方位错当成车头方向（`atan2(0,0)=0`）。
 
 实现见 [clampManualAngle](file:///F:/github/BIOBUZZ/TeamCode/src/main/java/org/firstinspires/ftc/teamcode/Controllers/Turret/Turret.java#L472-L491)：
 
 - **REL 必须饱和，不能折叠**。`manualAngle` 就是相对 yaw，撞限位后再推一步若"折到另一端"，炮台会反向整圈扫回，推杆方向也反转。所以用 `clampAngle`（纯饱和）。
-- **ABS/GOAL 先折算到 `(-π, π]` 再钳制，并把状态回写**为输出对应的等价表示（`manualAngle = out + θ` 或 `manualAngle = out − bearing`）。回写值与原值只差 2π 整数倍，锁定语义不变；不回写则顶在限位继续推杆会把状态越积越远，反向推杆先要"消化"这段累积量，表现为一段**无响应的死区**。
+- **ABS/GOAL 只回写 2π 折算，不回写钳制值**：`manualAngle = normalize(raw) − offset`，其中 `raw = manualAngle + offset` 是**未钳制**的期望相对 yaw。`normalize` 只消去 2π 歧义，锁定语义不变，状态每帧有界；若改成回写钳制后的输出（`out − offset`），一旦 `|raw| > yawRange`，锁定的场地朝向就被永久改写成限位方向——车体转回可达区间后炮台仍指向错误方向，表现为「ABS 锁不住绝对方向」（`yawRange = π` 时在 ±180° 处触发，限位更小时会频繁触发）。
 - **ABS/GOAL 缺定位**（`pose == null` 或 `goal == null`）：只做折算 + 钳制输出，**不写回状态**（此时 `manualAngle` 的语义不是相对 yaw，可能停在别的 2π 分支）。
 
 ### 6.3 模式切换的连续性
@@ -433,8 +434,9 @@ onTarget   = 连续 onTargetFrames 帧 positionOk && rateOk;
 | 参数 | 默认 | 作用 |
 | --- | --- | --- |
 | `speedDeadband` | 20 tick/s | 目标差小于该值不刷新目标，避免位姿噪声反复清零稳态计数（≈0.6 in 射程，是"行驶中打不了"的直接原因，见 §4.3） |
-| `pitchModels` | 3 个占位档 | 仰角档位表；**必须按 `pitchPos` 升序**，空表 ⇒ 永不自动发射 |
-| `pitchSwitchMargin` | 5 in | 档位切换滞回裕量，防止射程在边界抖动导致俯仰目标逐帧跳变 |
+| `pitchModels` | 3 个占位档 | 仰角档位表；**不要求排序**（min/max 取全表），`pitchPos` 须在 `[pitchMin, pitchMax]` 内，空表 ⇒ 永不自动发射 |
+| `pitchMin` / `pitchMax` | 0.0 / 1.0 | 机械行程（实机即舵机全行程 0~1）：手动摇杆映射到该区间，自动档位位置也被钳进该区间 |
+| `pitchSwitchMargin` | 5 in | 档位切换滞回裕量：只在射程越出档区间后仍在该裕量内时保持原档 |
 | `preSpeedMax` | 2000 tick/s | 预载转速上限；解算超过它就退化为「该转速 + 最高仰角」 |
 | `pitchSettleTime` | 0.25 s | 俯仰目标变更后的近似到位时间（舵机无位置反馈） |
 | `triggerOnPos` / `triggerOffPos` | 1.0 / 0.0 | 扳机释放 / 关闭的舵机位置 |
@@ -466,7 +468,7 @@ OpMode：`TurretTickTest`（[文件](file:///F:/github/BIOBUZZ/TeamCode/src/main
 
 标定量：
 
-1. **`tickPerRad`**：A 清零 → 手动转一个**已知角度** Δ（建议 ≥ 90°，用角度尺或场地贴线）→ 读累计 tick `T` → `tickPerRad = T / toRadians(Δ)`。注意**符号**：正功率使炮台逆时针转时为正，若为负说明方向反了，应改 `motorReversed` 而不是保留负 `tickPerRad`。
+1. **`tickPerRad`**：A 清零 → 手动转一个**已知角度** Δ（建议 ≥ 90°，用角度尺或场地贴线）→ 读累计 tick `T` → `tickPerRad = T / toRadians(Δ)`。**把符号一并写对**：`yaw` 逆时针为正，若逆时针转时 `T` 为负，则 `tickPerRad` 就应取**负值**（如实测顺时针 1/4 圈 = +870 tick → `tickPerRad = 870/(−π/2) ≈ −553.9`）。`tickPerRad` 只描述"tick↔yaw"的映射，方向开关 `motorReversed` 只在保证"正功率→tick 增加"（闭环稳定）时使用，二者不要混用。
 2. **`yawZeroTicks`**：把炮台摆到机械上 `yaw = 0`（两发射器平行朝车头）→ A 清零或直接读 tick。
 3. **`pitchMin` / `pitchMax`**：扫俯仰舵机全行程，记录舵机不打滑、不顶死两端的位置。
 4. **`triggerOnPos` / `triggerOffPos`**：扫扳机舵机，记录"完全释放（能过球）"与"完全挡住"两端。
@@ -616,15 +618,17 @@ OpMode：[TeleOpMainBase](file:///F:/github/BIOBUZZ/TeamCode/src/main/java/org/f
 | **Y** | 切换预载（`preload`） |
 | **LT / RT（按住）** | 手动选择炮台球门：红方 LT = AudienceDown / RT = AudienceUp，蓝方相反；仅在本帧 MT1 无有效（非 MIDDLE）读数时生效，并保持到下一次有效读数 |
 | **X** | 循环手动模式 `RELATIVE → ABSOLUTE → GOAL` |
-| **A（按住）** | 自动模式：允许发射（松开即取消，扳机立即关闭） |
-| RB（按住） | **两个扳机共用的唯一释放键**：自动模式下强制释放大球与小球（无视就绪与平转）；手动模式下同时释放两个扳机 |
-| 左摇杆 X | 手动平转角速度（满偏 = ±120°/s） |
-| 左摇杆 Y | 小球俯仰（`axisToRange` 映射到 `pitchMin..pitchMax`） |
-| 右摇杆 Y | 大球俯仰 |
+| **A（按住）** | **发射键**（自动 / 手动都是它，需已武装）：自动模式 = 允许发射（松开即取消，扳机立即关闭）；手动模式 = 同时释放两个扳机。**切模式后必须先松开 A 再按下**（见下） |
+| RB（按住） | **仅自动模式**：强制释放大球与小球（无视就绪与平转，也不受武装限制） |
+| 左摇杆 X | 手动平转角速度（满偏 = ±120°/s，回中停在当前角度） |
+| 左摇杆 Y | 小球俯仰**速率**（`pitchRatePerSec = 0.8 行程/s`，回中即停在当前角度） |
+| 右摇杆 Y | 大球俯仰**速率**（同上） |
 | 十字键 上/下 | 大球目标转速 ±100 tick/s |
 | 十字键 左/右 | 小球目标转速 ±100 tick/s |
 
-自动模式调用 `turret.update(allowFire, preload, forceBig, forceSmall)`；手动模式调用 `turret.updateManual(...)`。两种模式都把 GP2.RB 同时传给大球与小球两个参数。
+自动模式调用 `turret.update(allowFire, preload, forceBig, forceSmall)`；手动模式调用 `turret.updateManual(...)`。自动模式的 `forceBig/forceSmall` 都来自 GP2.RB；手动模式的扳机来自 GP2.A。
+
+**扳机武装（A 键）**：`TeleOpMainBase.fireArmed` 在**启动时**与**每次 B 切模式后**清零，只有 A 松开过一次才重新置位。原因：手动路径的扳机不带就绪门控（`Turret.updateManual` 直接 `setTrigger`），若切换瞬间 A 仍按住，会在飞轮未转起来、俯仰未到位时立刻出扳机（空打/卡球）。遥测 `Fire armed (A re-press)` 显示当前状态。
 
 **发射结束清空球道计数**：自动/手动两条路径都在扳机 `true → false` 下降沿调用 `RobotPosition.resetBallCount()`；自动路径用 `TriggerGate.justReleased()`（与扳机决策同一真值来源），手动路径用按键边沿。`BallCounter.reset()` 在光路仍被遮挡时把计数置 1 而不是 0，避免该球永久漏计。
 
@@ -682,7 +686,7 @@ OpMode：[TeleOpMainBase](file:///F:/github/BIOBUZZ/TeamCode/src/main/java/org/f
 | 近/远距离总是差一点 | `RelPosBig/Small` 未标定；档位边界/斜率未回归 | 做第 4、5 步 |
 | 电池电压低时飞轮不到位 | 电压归一化限幅 `vScaleMin` 太严或 `kff` 偏小 | 查 `telemetryDetailed` 的 duty 分解，必要时放宽 `vScaleMin` |
 | 自动/手动切换瞬间炮台猛转 | 手动状态未重新初始化（代码已处理：`manualInitialized = false`） | 若仍出现，检查是否绕过 `Turret` 直接调 `YawController` |
-| 手动顶住限位后反向推杆无响应 | ABS/GOAL 未回写状态（代码已处理）；REL 用错折叠而非饱和 | 确认走的是 `clampManualAngle` |
+| ABS 模式转动车体后炮台不保持场地朝向 / 转回车体后指向偏了 | `clampManualAngle` 曾把被维持量回写为**钳制后**的输出，越限一次就永久改写锁定方向（已改为只回写 2π 折算） | 若仍复现：先看 `Manual angle (deg)` 在车体转动时是否**恒定**——不恒定则是 `tickPerRad` 符号/量值或 `pose.heading` 有问题 |
 | 自动瞄准下炮台持续抖动 / 来回蹭 / 发烫 | `kS/kV` 前馈由 **setpoint 差分**推导，逐帧位姿噪声被 `1/dt` 放大（§7.2 第 3 点） | 先把 `kS = kV = kA = 0`，只用 P 验证；确认后再逐项加回 |
 | 车一动、或一原地旋转，按住 A 就不打 | `speedDeadband` 与 `isSettled()` 耦合：射程逐帧变化 → 目标转速不断刷新 → 稳态计数永远清零（§4.3） | 属当前实现的行为边界，只能**停车发射**；不要靠加大 `speedDeadband` 硬顶（会牺牲出球一致性） |
 | 目标贴近底盘正后方时永远 `ready = false` | 折返抑制窗口 0.1 rad > 到位容差 0.02 rad，物理偏差在 0.02~0.1 rad 时既不转向也不判到位（§7.3） | 属预期行为；转动底盘让目标离开正后方窗口 |
@@ -700,11 +704,11 @@ OpMode：[TeleOpMainBase](file:///F:/github/BIOBUZZ/TeamCode/src/main/java/org/f
 | 1 | 球门选择曾有两套相反规则：`RobotPosition` 的 `MIDDLE` 取上次抬升侧的**相反侧**，`AutoAimAction` 的 `MIDDLE` **保持上次锁定侧** | `RobotPosition.java`、`AutoAimAction.java:153-168` | **已修**：`RobotPosition` 统一为"抬升侧=同侧，`MIDDLE`/无读数保持上次选择（含 GP2.LT/RT 手动输入），本帧非 MIDDLE 观测优先"。`AutoAimAction` 仍是独立实现（自动阶段尚未接入 `Turret`，故当前不冲突）；待办：`AutoAimAction` 改为直接读 `RobotPosition.getGoalPose()` |
 | 2 | `AutoAimAction` 的超时与成功都 `return false`，只有遥测 `AutoAim=Timeout` 能区分 | `AutoAimAction.java:135-137,171-180` | 用 `SequentialAction` / `ActionRunner` 无法做"对齐成功才允许发射"的门控 |
 | 3 | 平转 SVA 前馈取 setpoint 差分 | `PIDSVAController.java:116-134` | 静止时静摩擦前馈消失（方向性静差）、逐帧噪声被 `1/dt` 放大（自动模式抖动）。见 §7.2。**部分已修**：`YawController.targetDeadbandTicks` 使"目标不变"时 `ṙ ≡ 0`，逐帧抖动消失；**静差与"目标持续移动时的单帧前馈脉冲"仍在** |
-| 4 | `autoYawFeasible` 分支在默认 `yawRange = π` 下不可达（平分角恒在 (-π, π]） | `Turret.java:272` | 保留无害，但"平转超限"路径实际从未被验证，只有调小 `yawRange` 才会生效 |
+| 4 | `autoYawFeasible` 分支需 `|平分角| > yawRange` 才触发；默认 `yawRange = π/2` 后可正常触发（目标超 ±90° 即判不可行） | `Turret.java:272` | 默认行程 ±90° 下该安全通路已生效；"平转超限"用默认值即可验证 |
 | 5 | 自动模式每帧对扳机写两次（先 `update(..., false)`，后 `setTrigger(true)`） | `Shooter.updateMechanisms` + `Turret.update` 末尾统一写一次 | **已修**：机构更新与扳机分离，每帧只写一次；末次生效语义不变 |
 | 6 | `Turret.measuredYaw()` 直接读电机编码器，绕过"硬件只在 update 内采样"的约定 | `YawController.getMeasuredYaw()` | **已修**：读数下沉到 `YawController`，并保留独立于 `getCurrentYaw()`（后者读缓存，首帧为 0，不能用于手动首帧初始化） |
 | 7 | `Vector2D.normalizeAngle` 用 while 循环逐次 ±2π，末尾还有一次 `fromPolar(...).getRadian()` 冗余往返 | `Vector2D.java:178-190` | 当前所有调用点输入有界，暂不触发；若把未限幅的积分量传进来，极小概率长时间空转 |
-| 8 | `getMinPitch()` / `getMaxPitch()` 依赖档位表按 `pitchPos` 升序，无校验 | `Shooter.java:432-449` | 表未排序时静默给出错误的预载安全姿态 |
+| 8 | ~~`getMinPitch()` / `getMaxPitch()` 依赖档位表按 `pitchPos` 升序，无校验~~ | `Shooter.java`（`getMinPitch` / `getMaxPitch` / `clampPitch`） | **已修（2026-11）**：取全表最小/最大值，不再依赖顺序；`pitchPos` 统一钳进 `[pitchMin, pitchMax]`（机械行程 0~1），越界填错不再下发到舵机 |
 | 9 | TeleOp 球门有三条入口：MT1 非 MIDDLE 观测、GP2.LT/RT 手动设置、GP1.LT/RT 车头独立选门 | `RobotPosition.java`、`TeleOpMainBase.java` | 前两者写入同一个共享球门（MT1 本帧观测优先，否则保持含手动输入）；GP1 只在按住扳机时改车头目标，不写回共享球门，故车头/炮口可暂时指向不同门（有意设计） |
 
 ### 本次文档同步的改动

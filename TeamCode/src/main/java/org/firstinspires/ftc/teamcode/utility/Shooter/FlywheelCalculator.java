@@ -146,6 +146,29 @@ public class FlywheelCalculator {
     /** 母线电压低通时间常数 (s)：与「带外暂停吸收」一起构成电压瞬态防护，不要调小（见 updateBusVoltage） */
     public double tauBus;
 
+    /**
+     * 掉速期<b>快腿</b>时间常数 (s)。{@code >0} 时启用双时间尺度母线估计，{@code ≤0} 关闭（退回单腿）。
+     *
+     * <p>同一条母线读数要回答两个问题，而它们的时间尺度差一个数量级：
+     * <ul>
+     *   <li><b>慢腿</b>（{@link #tauBus}）：「电池到底还剩多少电」——必须忽略单发 0.4 s 的跌压，
+     *       否则恢复期会把跌压当成电量不足、把前馈放大到 &gt;1，人造一次饱和。</li>
+     *   <li><b>快腿</b>（本项）：「这一刻母线被拽到多低」——必须跟得上，否则掉速期前馈给不够，
+     *       满占空比提前退出（见 {@link #updateBusForScale}）。</li>
+     * </ul>
+     * 一个 τ 无法同时满足两者，所以分两条腿，靠交接斜坡拼接。
+     */
+    public double tauBusFast;
+
+    /**
+     * 退出掉速后「快腿 → 慢腿」的交接时长 (s)，{@code 0}（默认）表示回带即刻退回慢腿。
+     *
+     * <p>默认 0 是闭环预演选出来的：带符号快腿在回带帧本来就退回慢腿，不存在硬切台阶；
+     * 反而加斜坡会让「刚回带仍偏低」的快腿多影响 0.2 s，把过冲从 +33.5 抬到 +39.0。
+     * 保留这个旋钮只为对照实验（想让交接更平滑时可试 0.05~0.10）。
+     */
+    public double busHandoffSec;
+
     // ==================== 运行时状态 ====================
 
     /** 最近一次输出的占空比 */
@@ -171,6 +194,18 @@ public class FlywheelCalculator {
 
     /** 母线电压滤波值 (V)，初值 NaN 表示尚未采样 */
     private double vBusFilt = Double.NaN;
+
+    /** 母线电压<b>快腿</b>滤波值 (V)：每拍都跟，不冻结；初值 NaN 表示尚未采样 */
+    private double vBusFast = Double.NaN;
+
+    /** 实际参与 {@code s} 计算的母线电压 (V)：两条腿的加权，供遥测 */
+    private double vBusForScale = Double.NaN;
+
+    /** 退出掉速后已走过的交接时长 (s) */
+    private double busHandoffT = 0.0;
+
+    /** 上一拍是否处于「不在稳态」（{@code |e| ≥ eBand} 且目标非 0） */
+    private boolean offBandLast = false;
 
     /** 当前电压归一化系数 */
     private double vScale = 1.0;
@@ -237,6 +272,7 @@ public class FlywheelCalculator {
         if (!initialized) {
             velocityFilt = currentVel;
             vBusFilt = validVoltage(vBus) ? vBus : vBusNominal;
+            vBusFast = vBusFilt; // 快腿与慢腿同点播种
             lastTargetVel = targetVel;
             initialized = true;
         }
@@ -267,9 +303,10 @@ public class FlywheelCalculator {
 
         // ---- 母线电压低通（EMA；带外暂停吸收，见 updateBusVoltage）+ 归一化系数 ----
         updateBusVoltage(vBus, dt);
+        vBusForScale = updateBusForScale(dt);
         vScale = 1.0;
-        if (useVoltageNorm && validVoltage(vBusFilt)) {
-            vScale = vBusNominal / vBusFilt;
+        if (useVoltageNorm && validVoltage(vBusForScale)) {
+            vScale = vBusNominal / vBusForScale;
             if (vScale < vScaleMin) {
                 vScale = vScaleMin;
             } else if (vScale > vScaleMax) {
@@ -432,9 +469,24 @@ public class FlywheelCalculator {
         }
         if (!validVoltage(vBusFilt)) {
             vBusFilt = vBus; // 首次有效读数直接播种，避免从 0 爬升
+            vBusFast = vBus;
             return;
         }
-        // 不在到位带内 = 正在被扰动（发射、堵转、急变速），此拍不吸收电压读数。
+
+        // ---- 快腿：每拍都跟，永不冻结（tauBusFast ≤ 0 时关闭，快腿跟随慢腿） ----
+        if (tauBusFast > 0) {
+            if (!validVoltage(vBusFast)) {
+                vBusFast = vBus;
+            } else {
+                double aFast = dt / (tauBusFast + dt);
+                if (aFast > 1) {
+                    aFast = 1;
+                }
+                vBusFast += aFast * (vBus - vBusFast);
+            }
+        }
+
+        // ---- 慢腿：不在到位带内 = 正在被扰动（发射、堵转、急变速），此拍不吸收电压读数 ----
         // 目标为 0（停机滑行）时不判：那会儿误差天然很大，但电压读数仍然是可信的。
         if (lastTargetVel != 0.0 && Math.abs(errorRaw) >= eBand) {
             return;
@@ -444,6 +496,54 @@ public class FlywheelCalculator {
             alpha = 1;
         }
         vBusFilt += alpha * (vBus - vBusFilt);
+    }
+
+    /**
+     * 选出本拍参与 {@code s} 计算的母线电压：<b>欠速时</b>取两条腿中较低的一条，其余时间用<b>慢腿</b>。
+     *
+     * <p><b>为什么需要这条快腿</b>：慢腿在大误差窗口内被刻意冻结（见 {@link #updateBusVoltage}），
+     * 于是整个发射窗口 {@code s} 都停在「发射前」的值。实测 1900 目标、母线 12.4→10.7 V 时，
+     * 冻结的 {@code s=0.956} 而真值该是 1.12：前馈占空比少 17%，退出饱和的误差门限
+     * {@code e*=(1−ff)/kp} 从 79 被推到 145，满占空比提前 0.1~0.15 s 退出。
+     *
+     * <p><b>为什么必须带符号</b>（闭环预演得出，很反直觉）：回带之后母线还在 10.3 V 爬升，
+     * 「真值 {@code s}=1.17」看着才是对的，但此刻飞轮已到目标转速——多出来的前馈是纯加速。
+     * 实测/仿真一致：回带后继续用快腿，单发过冲 +32.4→+52.6 tick/s（多 20），
+     * 而只对欠速帧（{@code e_raw>0}）用快腿时过冲 +33.5（几乎无差）、满占空比仍从
+     * 0.198 s 涨到 0.220 s。所以快腿只借「掉下去」的信息，不借「还在低位」的信息。
+     *
+     * <p><b>为什么还要 {@code min()}</b>：只有「快腿确实低于慢腿」才说明母线正在掉；
+     * 若快腿反而更高（母线在回爬），用慢腿更保守。
+     *
+     * @return 本拍用于 {@code s} 的母线电压 (V)；未采样时为 NaN
+     */
+    private double updateBusForScale(double dt) {
+        boolean offBand = lastTargetVel != 0.0 && Math.abs(errorRaw) >= eBand;
+
+        // 交接计时：仍在带外则清零；刚回带则开始累加
+        if (offBand) {
+            busHandoffT = 0.0;
+        } else if (offBandLast) {
+            busHandoffT = 0.0; // 这一拍刚回带，从 0 开始
+        } else if (busHandoffT < busHandoffSec) {
+            busHandoffT += dt;
+        }
+        offBandLast = offBand;
+
+        // 快腿未启用或未播种：退回单腿（与改动前完全一致）
+        if (tauBusFast <= 0 || !validVoltage(vBusFast) || !validVoltage(vBusFilt)) {
+            return vBusFilt;
+        }
+        // 只有「带外 + 欠速」才借快腿；过速（e_raw<0）时 s 偏大只会把过冲做得更大
+        double fastPick = Math.min(vBusFast, vBusFilt);
+        if (offBand) {
+            return errorRaw > 0 ? fastPick : vBusFilt;
+        }
+        if (busHandoffSec <= 0) {
+            return vBusFilt; // 默认：回带即刻退回慢腿
+        }
+        double w = 1.0 - Math.min(1.0, busHandoffT / busHandoffSec);
+        return w * fastPick + (1.0 - w) * vBusFilt;
     }
 
     // ==================== 状态重置 ====================
@@ -474,6 +574,12 @@ public class FlywheelCalculator {
         iFrozenT = 0.0;
         settleCnt = 0;
         lastTargetVel = Double.NaN;
+        // 母线电压两条腿一并复位：不清会让开环切闭环瞬间带着上一条腿的脏值
+        vBusFilt = Double.NaN;
+        vBusFast = Double.NaN;
+        vBusForScale = Double.NaN;
+        busHandoffT = 0.0;
+        offBandLast = false;
         lastTime = seconds();
     }
 
@@ -534,9 +640,24 @@ public class FlywheelCalculator {
         return tauVUsed;
     }
 
-    /** @return 母线电压滤波值 (V)；未采样时为 NaN */
+    /** @return 母线电压滤波值（慢腿）(V)；未采样时为 NaN */
     public double getBusVoltageFiltered() {
         return vBusFilt;
+    }
+
+    /** @return 母线电压<b>快腿</b>滤波值 (V)；未启用或未采样时为 NaN */
+    public double getBusVoltageFast() {
+        return vBusFast;
+    }
+
+    /** @return 本拍实际参与 {@code s} 计算的母线电压 (V)（两条腿加权）；未采样时为 NaN */
+    public double getBusVoltageForScale() {
+        return vBusForScale;
+    }
+
+    /** @return 掉速期快腿是否启用（{@code tauBusFast > 0}） */
+    public boolean isBusFastActive() {
+        return tauBusFast > 0;
     }
 
     /** @return 当前电压归一化系数 s（未启用恒为 1） */

@@ -37,11 +37,25 @@ public class YawController {
 
     // ==================== 超参数 (FTC Dashboard 实时生效) ====================
 
-    /** 平转机构最大角度绝对值（弧度），目标会被钳制到 ±该值 */
-    public static double yawRange = Math.PI;
+    /**
+     * 平转机构最大角度绝对值（弧度），目标会被钳制到 ±该值。
+     *
+     * <p>机械行程限制为 ±90°（{@code π/2}），因此任一朝向在区间内表示唯一，
+     * 不做 2π 折返（{@link #applySeamSuppression} 的跨缝判据自然不会触发）。
+     */
+    public static double yawRange = Math.PI / 2;
 
-    /** 每个弧度对应的电机 tick 变化量（tick → yaw 的映射，含符号），需实机标定 */
-    public static double tickPerRad = 1000.0;
+    /**
+     * 每个弧度对应的电机 tick 变化量（tick → yaw 的映射，含符号），需实机标定。
+     *
+     * <p><b>实测（TurretTickTest）</b>：炮台顺时针转 1/4 圈（yaw 变化 −π/2 rad）时编码器
+     * 走过 870 tick，故 {@code tickPerRad = 870 / (−π/2) ≈ −553.9}。负号表示 yaw 增大
+     * （逆时针，与 {@link com.acmerobotics.roadrunner.Pose2d} 的 heading 同向）对应 tick 减小；
+     * 这是 yaw 角度约定反推出的符号，不是电机方向问题（方向由 {@link #motorReversed} 负责）。
+     * 之前沿用占位值 {@code +1000} 使物理转角 = 命令 × (tickPerRad/k)，比例约 −1.8，
+     * 导致 ABS 模式"锁场地方向"变成反向/超调，表现为底盘转时炮台跟着转。
+     */
+    public static double tickPerRad = -553.9;
 
     /**
      * 方向开关：置 true 时对调电机功率与编码器方向，保证"正功率 → tick 增加"。

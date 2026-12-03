@@ -30,8 +30,8 @@ import java.util.List;
  *   <li>无头模式下操作手基础朝向为 -π/2 (见 Chassis)</li>
  * </ul>
  *
- * <p>开始后先按 A，采集 {@link #CALIB_DURATION_MS} 毫秒内所有 HIVE 解算成功
- * ({@code isValid() && isHiveEstimated()}) 的 MT1 位姿并取均值作为初始位姿
+ * <p>开始后先按 A，采集 {@link #CALIB_DURATION_MS} 毫秒内所有 HIVE 解算成功且未被 EKF 拒绝
+ * ({@code isValid() && isHiveEstimated() && !isEkfUpdateRejected()}) 的 MT1 位姿并取均值作为初始位姿
  * (参照 FusionTestOpMode)，随后进入手柄驾驶。
  */
 @Config
@@ -108,7 +108,8 @@ public class ChassisTesterBlue extends LinearOpMode {
 
             MT1Localizer mt1 = RobotPosition.getInstance().getFusionLocalizer().getMT1();
             Pose2d mt1Pose = mt1.getPose();
-            boolean mt1Usable = mt1.isValid() && mt1.isHiveEstimated();
+            // 与 EKF 门控同口径：解算成功且未被拒（MIDDLE / 对侧 TAG 帧的位姿不参与融合，也不作可视化）
+            boolean mt1Usable = mt1.isValid() && mt1.isHiveEstimated() && !mt1.isEkfUpdateRejected();
 
             // ---- 遥测：状态 / 位姿 ----
             telemetry.addData("Team", "BLUE");
@@ -163,6 +164,7 @@ public class ChassisTesterBlue extends LinearOpMode {
         }
 
         chassis.stop();
+        chassis.update(0, 0, 0);
     }
 
     // ==================== 视觉校准 ====================
@@ -188,17 +190,19 @@ public class ChassisTesterBlue extends LinearOpMode {
 
         while (opModeIsActive()) {
             chassis.stop();
+            chassis.update(0, 0, 0);
             RobotPosition.getInstance().update();
 
             Pose2d pose = mt1.getPose();
-            // 仅 HIVE 解算成功的帧可参与均值：失败帧 getPose() 会回退为受污染的原始位姿
-            boolean usable = mt1.isValid() && mt1.isHiveEstimated();
+            // 仅「HIVE 解算成功且未被 EKF 拒绝」的帧可参与均值：失败帧 getPose() 会回退为受污染的
+            // 原始位姿；MIDDLE / 对侧 TAG 帧虽解算成功，但位姿方向不可信，同样剔除
+            boolean usable = mt1.isValid() && mt1.isHiveEstimated() && !mt1.isEkfUpdateRejected();
 
             telemetry.addLine("=== Vision Calibration (MT1) ===");
             if (usable) {
                 telemetry.addData("Live pose", formatPose(pose));
             } else {
-                telemetry.addLine("No valid pose (need valid + hiveEstimated)");
+                telemetry.addLine("No valid pose (need valid + hiveEstimated + not EKF-rejected)");
             }
             telemetry.addData("Tag Count", mt1.getTagCount());
             telemetry.addData("Tag Ids", mt1.getTagIds());

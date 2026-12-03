@@ -80,22 +80,22 @@ public final class MecanumDrive {
         // 驱动模型参数
         public double inPerTick = 0.001999;
         public double lateralInPerTick = inPerTick;
-        public double trackWidthTicks = 5765.723859478465;
+        public double trackWidthTicks = 5769.302607716144;
 
         // 电机前馈参数（tick 单位）
-        public double kS = 1.2019792244145228;
-        public double kV = 0.00035261972751626935666666666666667;
+        public double kS = 1.1492249729462065;
+        public double kV = 0.0003562855020852027;
         public double kA = 0.00007;
 
         // 路径规划参数（英寸单位）
         // 这三者共同决定自动轨迹的时间最优梯形速度曲线：以 maxProfileAccel 加速到
         // maxWheelVel、中间保持 maxWheelVel 巡航、再以 |minProfileAccel| 减速到停止。
         // 默认值仅为起始基准（模板值），必须用标定 OpMode 迭代到打滑/跟踪发散前的最快值。
-        public double maxWheelVel = 50;
+        public double maxWheelVel = 60;
         // 减速上限与加速对称（-maxProfileAccel），保证「以最短时间、最快速度停止」；
         // 若实测刹车强于起步，可把该值调到比 -maxProfileAccel 更大（更负）。
-        public double minProfileAccel = -50;
-        public double maxProfileAccel = 50;
+        public double minProfileAccel = -60;
+        public double maxProfileAccel = 60;
 
         // 转向规划参数（弧度单位）
         // 同样参与时间最优曲线：转向段以 maxAngAccel 加速到 maxAngVel。
@@ -103,19 +103,41 @@ public final class MecanumDrive {
         public double maxAngAccel = Math.PI;
 
         // 路径控制器增益
-        public double axialGain = 2;
-        public double lateralGain = 3;
-        public double headingGain = 2;
+        public double axialGain = 20;
+        public double lateralGain = 10;
+        public double headingGain = 15;
 
-        public double axialVelGain = 0.5;
-        public double lateralVelGain = 1;
-        public double headingVelGain = 1;
+        public double axialVelGain = 1.9;
+        public double lateralVelGain = 1.5;
+        public double headingVelGain = 0.5;
     }
 
     /**
      * 全局参数实例，可通过 FTC Dashboard 实时调整
      */
     public static Params PARAMS = new Params();
+
+    /** 自动阶段轨迹的速度 / 加速度绝对值上限，较低以减小打滑 */
+    public static final double AUTO_PROFILE_LIMIT = 60;
+    /** 手动阶段轨迹的速度 / 加速度绝对值上限 */
+    public static final double TELEOP_PROFILE_LIMIT = 80;
+
+    /** 在创建 MecanumDrive 前调用：恢复自动阶段的 60 限制，避免沿用上一局的手动设置。 */
+    public static void useAutoProfile() {
+        setProfileLimit(AUTO_PROFILE_LIMIT);
+    }
+
+    /** 在创建 MecanumDrive 前调用：应用手动阶段的 80 限制。 */
+    public static void useTeleOpProfile() {
+        setProfileLimit(TELEOP_PROFILE_LIMIT);
+    }
+
+    private static void setProfileLimit(double limit) {
+        PARAMS.maxWheelVel = limit;
+        PARAMS.minProfileAccel = -limit;
+        PARAMS.maxProfileAccel = limit;
+    }
+
     /**
      * Mecanum 轮运动学模型
      */
@@ -866,6 +888,25 @@ public final class MecanumDrive {
      * @return 轨迹动作构建器
      */
     public TrajectoryActionBuilder actionBuilder(Pose2d beginPose) {
+        return actionBuilder(beginPose, 0.0);
+    }
+
+    /**
+     * 创建轨迹动作构建器，指定轨迹首尾速度。
+     *
+     * <p>{@code beginEndVel} 同时作为轨迹的<b>起点速度假设</b>与<b>终点速度</b>
+     * （Road Runner 的 {@code TrajectoryActionBuilder} 用同一个值控制首尾）。
+     * 用于「不停车衔接」或「末速度不为零」的场景，例如把末速度设为
+     * {@link PARAMS#maxWheelVel}，使轨迹以最大移速结束。
+     *
+     * <p>注意：若机器人实际静止而 {@code beginEndVel} 非零，profile 会假定起点已有该速度，
+     * 控制器会以最大加速度追赶，前段跟踪误差略大但不会失控；末速度则严格按此值生成。
+     *
+     * @param beginPose  起始位姿
+     * @param beginEndVel 轨迹首尾速度 (in/s)
+     * @return 轨迹动作构建器
+     */
+    public TrajectoryActionBuilder actionBuilder(Pose2d beginPose, double beginEndVel) {
         return new TrajectoryActionBuilder(
                 TurnAction::new,
                 FollowTrajectoryAction::new,
@@ -875,7 +916,7 @@ public final class MecanumDrive {
                                 0.25, 0.1, 1e-2
                         )
                 ),
-                beginPose, 0.0,
+                beginPose, beginEndVel,
                 defaultTurnConstraints,
                 defaultVelConstraint, defaultAccelConstraint
         );

@@ -171,11 +171,14 @@ public class ConvexPolygon {
      * 将当前多边形从<b>绝对坐标系</b>转换到以 {@code (x, y)} 为原点、
      * 坐标轴旋转 {@code theta} 的<b>相对坐标系</b>。
      *
-     * <p>变换顺序：先平移 {@code (-x, -y)}，再旋转 {@code theta} 角度。
+     * <p>变换顺序：先平移 {@code (-x, -y)}，再旋转 {@code -theta}。
+     * 注意：相对坐标系坐标轴相对绝对坐标轴逆时针转了 {@code theta}，所以点的坐标要反向
+     * 旋转 {@code -theta}（与 {@link Vector2D#rotate} 的逆时针为正约定一致；绝对→相对是
+     * {@code R(-theta)}，相对→绝对是 {@code R(+theta)}）。
      *
      * @param x     相对坐标系原点在绝对坐标系中的 x 坐标
      * @param y     相对坐标系原点在绝对坐标系中的 y 坐标
-     * @param theta 相对坐标系相对绝对坐标系的旋转角（弧度）
+     * @param theta 相对坐标系相对绝对坐标系的旋转角（弧度，逆时针为正）
      * @return 变换后的新凸多边形
      */
     public ConvexPolygon inRelative(double x, double y, double theta) {
@@ -183,7 +186,7 @@ public class ConvexPolygon {
         for (int i = 0; i < n; i++) {
             transformed[i] = Vector2D.rotate(
                 new Vector2D(vertices[i].getX() - x, vertices[i].getY() - y),
-                theta
+                -theta
             );
         }
         return new ConvexPolygon(transformed);
@@ -204,18 +207,18 @@ public class ConvexPolygon {
     /**
      * 将当前多边形从<b>相对坐标系</b>转换回<b>绝对坐标系</b>。
      *
-     * <p>变换顺序：先旋转 {@code -theta}，再平移 {@code (x, y)}。
+     * <p>变换顺序：先旋转 {@code +theta}，再平移 {@code (x, y)}。
      * 即 {@link #inRelative(double, double, double)} 的逆变换。
      *
      * @param x     相对坐标系原点在绝对坐标系中的 x 坐标
      * @param y     相对坐标系原点在绝对坐标系中的 y 坐标
-     * @param theta 相对坐标系相对绝对坐标系的旋转角（弧度）
+     * @param theta 相对坐标系相对绝对坐标系的旋转角（弧度，逆时针为正）
      * @return 变换后的新凸多边形
      */
     public ConvexPolygon inAbsolute(double x, double y, double theta) {
         Vector2D[] transformed = new Vector2D[n];
         for (int i = 0; i < n; i++) {
-            Vector2D rotated = Vector2D.rotate(vertices[i], -theta);
+            Vector2D rotated = Vector2D.rotate(vertices[i], theta);
             transformed[i] = new Vector2D(rotated.getX() + x, rotated.getY() + y);
         }
         return new ConvexPolygon(transformed);

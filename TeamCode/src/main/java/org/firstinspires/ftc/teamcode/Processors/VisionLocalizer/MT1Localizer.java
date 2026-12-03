@@ -38,6 +38,14 @@ import java.util.List;
  *
  * <p><b>本类只输出逐帧观测</b> (倾角与瞬时状态), 不做时间滤波、不做状态保持 ——
  * 连续估计 (滤波 / 滞回 / 保持上一次状态) 由 RobotPosition 等外部模块负责。
+ *
+ * <p><b>EKF 更新拒绝</b>: 以下两种帧 {@link #isEkfUpdateRejected()} 为 true, 上层融合定位器
+ * 应跳过本帧 EKF 更新, 但 {@link #getHiveAngle()} / {@link #getHiveState()} 仍照常输出:
+ * <ul>
+ *   <li>估算为 {@link HiveState#MIDDLE}: HIVE 读数水平, 倾角解算左右两支近乎对称,
+ *       修正位姿的方向没有信息量, <b>始终拒绝</b>;</li>
+ *   <li>扫到 HIVE 估算侧之外 (对侧) 的 TAG: MT1 同时看到两个不同倾斜平面, 位姿会被拉扯跳变。</li>
+ * </ul>
  */
 @Config
 public class MT1Localizer implements Localizer {
@@ -55,6 +63,9 @@ public class MT1Localizer implements Localizer {
     }
 
     private final Limelight3A limelight;
+
+    /** 队伍颜色: 决定 pipeline, 也决定"对侧 TAG"的归属区间 */
+    private final TeamColor teamColor;
 
     /** 单位转换: 1 m = 39.3701 in */
     private static final double M_TO_INCH = 39.37007874;
@@ -118,6 +129,13 @@ public class MT1Localizer implements Localizer {
     private HiveState hiveState = HiveState.UNKNOWN;
     /** 本帧是否成功解出倾角观测 */
     private boolean hiveEstimated = false;
+    /**
+     * 本帧是否因识别到「估算侧之外（对侧）的 TAG」而应拒绝 EKF 更新。
+     * 只门控位姿融合, 不影响 {@link #getHiveAngle()} / {@link #getHiveState()} 的输出。
+     */
+    private boolean ekfUpdateRejected = false;
+    /** 本帧识别到的 fiducial ID（用于对侧 TAG 判定） */
+    private int[] observedTagIds = new int[0];
     /** 修正后的真实位姿 (英寸, 英寸, 弧度) */
     private double correctedXIn;
     private double correctedYIn;
@@ -146,6 +164,7 @@ public class MT1Localizer implements Localizer {
      */
     public MT1Localizer(Limelight3A limelight, TeamColor teamColor) {
         this.limelight = limelight;
+        this.teamColor = teamColor;
         this.valid = false;
         this.stdDevs = new double[6];
         // 按队伍颜色切换 pipeline (红 0 / 蓝 1), 决定加载哪一方 HIVE 的场地地图
@@ -204,16 +223,22 @@ public class MT1Localizer implements Localizer {
             timestampNano = System.nanoTime() / 1e9 - captureLatency / 1000.0;
         }
 
-        // 计算单标签最大倾斜度 (skew 越大 → 姿态解算越模糊)
+        // 计算单标签最大倾斜度 (skew 越大 → 姿态解算越模糊), 同时缓存本帧 TAG ID
         maxFiducialSkew = 0.0;
         List<LLResultTypes.FiducialResult> fiducials = latestResult.getFiducialResults();
         if (fiducials != null) {
+            int[] ids = new int[fiducials.size()];
+            int n = 0;
             for (LLResultTypes.FiducialResult fr : fiducials) {
                 double skew = fr.getSkew();
                 if (skew > maxFiducialSkew) {
                     maxFiducialSkew = skew;
                 }
+                ids[n++] = fr.getFiducialId();
             }
+            observedTagIds = ids;
+        } else {
+            observedTagIds = new int[0];
         }
 
         // 原始位姿: 米 → 英寸, 度 → 弧度
@@ -296,6 +321,45 @@ public class MT1Localizer implements Localizer {
         hiveAngle = -phi;                       // θ = -φ
         hiveState = classifyHive(hiveAngle);
         hiveEstimated = true;
+
+        // ---- EKF 门控 ----
+        // MIDDLE: HIVE 读数水平时倾角解算的左右两支几何上几乎对称, θ 的符号没有信息量,
+        // 修正位姿的方向不可信 → 始终拒绝融合 (观测本身仍照常输出)。
+        // 对侧 TAG: 估算侧之外的对侧标签会造成双平面混合, 位姿跳变。
+        ekfUpdateRejected = (hiveState == HiveState.MIDDLE) || hasOppositeSideTag(hiveState);
+    }
+
+    /**
+     * 判断本帧识别的 TAG 中是否混入了「HIVE 估算侧的对侧」标签。
+     *
+     * <p>已知 TAG 归属:
+     * <ul>
+     *   <li>红方 AUDIENCE_DOWN: 30-33, AUDIENCE_UP: 34-37</li>
+     *   <li>蓝方 AUDIENCE_UP: 38-41, AUDIENCE_DOWN: 42-45</li>
+     * </ul>
+     * 本方法只判对侧 TAG: 非 UP/DOWN 的帧 (MIDDLE / UNKNOWN) 一律返回 false。
+     * {@link HiveState#MIDDLE} 帧由调用方 {@link #solveHiveObservation()} 直接拒绝。
+     *
+     * @param state 本帧 HIVE 倾角的瞬时分类
+     * @return true 表示观测中出现了对侧 TAG, 本帧位姿不应进入 EKF
+     */
+    private boolean hasOppositeSideTag(HiveState state) {
+        if (state != HiveState.AUDIENCE_UP && state != HiveState.AUDIENCE_DOWN) {
+            return false;
+        }
+        // 对侧 TAG 区间起点 (区间为 [lo, lo+3])
+        final int lo;
+        if (teamColor == TeamColor.BLUE) {
+            lo = (state == HiveState.AUDIENCE_UP) ? 42 : 38;
+        } else {
+            lo = (state == HiveState.AUDIENCE_UP) ? 30 : 34;
+        }
+        for (int id : observedTagIds) {
+            if (id >= lo && id <= lo + 3) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -364,6 +428,7 @@ public class MT1Localizer implements Localizer {
         hiveEstimated = false;
         hiveAngle = Double.NaN;
         hiveState = HiveState.UNKNOWN;
+        ekfUpdateRejected = false;
         pitchCheckErrDeg = Double.NaN;
     }
 
@@ -488,6 +553,20 @@ public class MT1Localizer implements Localizer {
      */
     public boolean isHiveEstimated() {
         return hiveEstimated;
+    }
+
+    /**
+     * 本帧是否应拒绝 EKF 视觉更新。
+     *
+     * <p>为 true 的两种情形: HIVE 估算为 {@link HiveState#MIDDLE} (倾角水平, 修正位姿方向无信息量,
+     * 始终拒绝); 或估算侧的对侧 TAG 也被识别到 (两平面混合, 位姿会跳变)。
+     * 上层融合定位器应跳过本帧 {@code ekf.update}; 但 {@link #getHiveAngle()} /
+     * {@link #getHiveState()} 仍正常输出, 可继续用于瞄准。
+     *
+     * @return true = 本帧位姿不可信, 只做观测不做融合
+     */
+    public boolean isEkfUpdateRejected() {
+        return ekfUpdateRejected;
     }
 
     /**

@@ -55,9 +55,10 @@ import java.util.List;
  *   <li>红色虚线 — TestPose (目标点)</li>
  * </ul>
  *
- * <p>注意: MT1 的轨迹、当前位姿与误差只在 HIVE 倾角解算成功
- * ({@code isValid() && isHiveEstimated()}) 时才记录/绘制 —— 解算失败时
- * {@code MT1Localizer#getPose()} 会回退为未经修正的受污染位姿。
+ * <p>注意: MT1 的轨迹、当前位姿与误差只在「HIVE 倾角解算成功且未被 EKF 拒绝」
+ * ({@code isValid() && isHiveEstimated() && !isEkfUpdateRejected()}) 时才记录/绘制 ——
+ * 解算失败时 {@code MT1Localizer#getPose()} 会回退为未经修正的受污染位姿，
+ * 而 MIDDLE / 对侧 TAG 帧的位姿方向同样不可信。
  */
 @Config
 @TeleOp(name = "Fusion Test", group = "Fusion")
@@ -171,9 +172,10 @@ public class FusionTestOpMode extends LinearOpMode {
             Pose2d adaptiveEkfReplayPose = adaptiveEkfReplay.getPose();
             Pose2d adaptiveUkfReplayPose = adaptiveUkfReplay.getPose();
 
-            // MT1 位姿仅在该帧 HIVE 倾角解算成功时才未被污染: 失败帧 getPose() 会回退为
-            // 未修正的原始位姿 (见 MT1Localizer 类注释), 因此不能混入轨迹与误差统计
-            boolean mt1Usable = mt1.isValid() && mt1.isHiveEstimated();
+            // MT1 位姿仅在该帧「HIVE 倾角解算成功且未被 EKF 拒绝」时才可信: 失败帧 getPose() 会回退为
+            // 未修正的原始位姿 (见 MT1Localizer 类注释), MIDDLE / 对侧 TAG 帧的位姿方向不可信,
+            // 因此都不能混入轨迹与误差统计
+            boolean mt1Usable = mt1.isValid() && mt1.isHiveEstimated() && !mt1.isEkfUpdateRejected();
 
             // === 记录轨迹历史 ===
             addToHistory(pinpointHistory, pinpointPose);
@@ -383,8 +385,9 @@ public class FusionTestOpMode extends LinearOpMode {
             mt1.update();
             Pose2d pose = mt1.getPose();
 
-            // 仅 HIVE 倾角解算成功的帧可用于校准: 失败帧 getPose() 会回退为受污染的原始位姿
-            boolean usable = mt1.isValid() && mt1.isHiveEstimated();
+            // 仅「HIVE 倾角解算成功且未被 EKF 拒绝」的帧可用于校准: 失败帧 getPose() 会回退为受污染的
+            // 原始位姿, MIDDLE / 对侧 TAG 帧的位姿方向不可信
+            boolean usable = mt1.isValid() && mt1.isHiveEstimated() && !mt1.isEkfUpdateRejected();
 
             telemetry.addLine("--- Calibration (MT1) ---");
             if (usable) {
@@ -392,7 +395,7 @@ public class FusionTestOpMode extends LinearOpMode {
                 telemetry.addData("Y (in)", "%.2f", pose.position.y);
                 telemetry.addData("Heading (deg)", "%.2f", Math.toDegrees(pose.heading.toDouble()));
             } else {
-                telemetry.addLine("No valid pose (需要 valid + hiveEstimated)");
+                telemetry.addLine("No valid pose (需要 valid + hiveEstimated + 未被 EKF 拒绝)");
             }
             telemetry.addData("Tag Count", mt1.getTagCount());
             telemetry.addData("Ambiguity (m)", "%.4f", mt1.getAmbiguity());
