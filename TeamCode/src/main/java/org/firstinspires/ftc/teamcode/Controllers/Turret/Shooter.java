@@ -200,13 +200,12 @@ public class Shooter {
         // todo: 实机标定。以下仅为占位档位，用于验证解算流程与结构，数值必须实机重新测定。
         //       档位按 pitchPos 升序；每档给出射程区间与该区间内「射程 → 转速」线性模型。
         BIG_PARAMS.pitchModels = new PitchModel[]{
-                new PitchModel(0.30, 30.0, 70.0, 30.0, 900.0),
-                new PitchModel(0.50, 60.0, 100.0, 34.0, 1000.0),
-                new PitchModel(0.70, 90.0, 150.0, 38.0, 1100.0)
+                new PitchModel(0.30, 30.0, 50, 4.58, 1245),
+                new PitchModel(0.50, 50.0, 85, 4.58, 1245)
         };
         SMALL_PARAMS.pitchModels = new PitchModel[]{
-                new PitchModel(0.30, 30.0, 70.0, 30.0, 900.0),
-                new PitchModel(0.50, 60.0, 100.0, 34.0, 1000.0),
+                new PitchModel(0.15, 30.0, 50, 3.84, 1360),
+                new PitchModel(0.30, 50.0, 85, 3.84, 1360)
         };
         // 大球扳机位置：关闭 0.65 / 释放 0.4
         BIG_PARAMS.triggerOffPos = 0.65;

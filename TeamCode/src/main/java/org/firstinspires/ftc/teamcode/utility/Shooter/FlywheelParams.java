@@ -186,7 +186,7 @@ public class FlywheelParams {
         // 从 6.0 降到 2.7 → 稳态极限环由 ±2 个量化台阶收到 ±1 个，见 doc/现在的控制系统.md §2.15。
         // 2026-10-27 实机复测（kp=1.9095e-3，7 发）：回带中位 0.31 s、duty_sd 0.013~0.017，
         // 比 kp=1.0e-3 的回带 0.91 s 明显改善，且仍在判据①②内 → 采用 1.9095e-3。
-        BIG.kp = 1.9095e-3;
+        BIG.kp = 3.2095e-3;
         BIG.ki = 2.59224e-3;
         BIG.maxI = 0.3;
 
@@ -253,7 +253,7 @@ public class FlywheelParams {
         SMALL.kff = 3.8346e-4;
 
         // ---- PI（Tune6.1；kp×20 = 0.0348 ≤ 0.05）----
-        SMALL.kp = 1.739e-3;
+        SMALL.kp = 2.939e-3;
         SMALL.ki = 2.50771e-3;
         SMALL.maxI = 0.3;
 

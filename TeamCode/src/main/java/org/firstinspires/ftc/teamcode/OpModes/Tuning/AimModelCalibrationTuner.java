@@ -43,7 +43,7 @@ import java.util.Locale;
  *   <li>左摇杆 → 底盘平移；右摇杆 X → 底盘旋转</li>
  *   <li>LT / RT（按住） → 与 {@code FullTest} 相同的底盘瞄准：车头自动指向
  *       AudienceDown / AudienceUp 侧球门（按 {@link #teamColor} 取对应场地的球门）</li>
- *   <li>左摇杆按下 → 切换无头模式（{@code FullTest} 中该功能为 X 键，本程序 X 已用于视觉重同步）</li>
+ *   <li>GP1 十字键右（{@code dpad_right}，按下） → 切换有头/无头模式</li>
  *   <li>LB / RB → 集球器吃球 / 输出</li>
  *   <li>A / B → 把最近一发「大球 / 小球」标为命中（未标记的样本不参与回归）</li>
  *   <li>X → 重新做 {@link #CALIB_DURATION_MS} 毫秒视觉均值校准并重置定位
@@ -66,10 +66,9 @@ import java.util.Locale;
  * {@link YawController#yawRange} 时钳制）。
  * 送球联动与 {@code FullTest} 相同：扳机释放期间集球器强制 {@code setGiveBall()}，
  * 忽略一操的吃球/吐出；扳机复位后恢复 GP1 LB 吃球 &gt; RB 吐出 &gt; 均未按则停转。
- * <b>每次运行只标定一个仰角</b>：仰角舵机位置由 Dashboard 的 {@link #measurePitch} 在
- * <b>init 之前</b>设定，启动时读取一次并固定（大球与小球共用）；{@code Shooter} 里
- * {@code PitchModel} 自带的 {@code pitchPos} 与射程区间完全不参与档位划分，
- * 换仰角就重开一次 OpMode。
+ * <b>仰角可实时调节</b>：大球与小球的仰角舵机位置分别由 Dashboard 的 {@link #pitchBig} /
+ * {@link #pitchSmall} 给定，<b>运行中修改立即生效</b>（校准阶段与打点主循环都用当前值）；
+ * {@code Shooter} 里 {@code PitchModel} 自带的 {@code pitchPos} 与射程区间完全不参与档位划分。
  *
  * <p><b>启动流程</b>：{@code waitForStart()} 之后先执行一次与 {@code FullTest} 完全相同的
  * 强制视觉均值校准——按 A 触发，采集 {@link #CALIB_DURATION_MS} 毫秒的 MT1 有效位姿并
@@ -108,11 +107,13 @@ public class AimModelCalibrationTuner extends LinearOpMode {
     public static double maxRangeSmall = 200.0;
 
     /**
-     * 本次标定的唯一仰角（俯仰舵机位置 [0,1]），<b>须在 init 前于 Dashboard 设定</b>：
-     * 启动时读取一次并固定，运行中再改不生效。大球与小球共用该值；
-     * 代码里 {@code PitchModel} 自带的 {@code pitchPos} 不再参与档位划分。
+     * 大球仰角（俯仰舵机位置 [0,1]），Dashboard 实时输入：运行中修改立即生效。
+     * 下发前钳到 [0,1]；小球用 {@link #pitchSmall} 独立设定。
      */
-    public static double measurePitch = 0.5;
+    public static double pitchBig = 0.5;
+
+    /** 小球仰角（俯仰舵机位置 [0,1]），语义同 {@link #pitchBig} */
+    public static double pitchSmall = 0.5;
 
     /** 视觉校准采样时长（毫秒），GP1.X 触发 */
     public static int CALIB_DURATION_MS = 2000;
@@ -128,10 +129,26 @@ public class AimModelCalibrationTuner extends LinearOpMode {
      */
     private static final int LOOP_PERIOD_MS = 20;
 
-    /** 大球飞轮目标转速 (tick/s)，Dashboard 直接输入；下发前按 speedMax 钳制 */
+    /**
+     * 大球飞轮「手动覆盖」目标转速 (tick/s)，Dashboard 输入。
+     * 仅当该值相对上一帧发生变化时才覆盖实际下发值（见 {@link #appliedSpeedBig}）。
+     */
     public static int targetSpeedBig = 0;
-    /** 小球飞轮目标转速 (tick/s)，Dashboard 直接输入；下发前按 speedMax 钳制 */
+    /** 小球飞轮「手动覆盖」目标转速 (tick/s)，Dashboard 输入，语义同大球。 */
     public static int targetSpeedSmall = 0;
+
+    /**
+     * 实际下发给飞轮的转速（运行时状态，非 Dashboard 输入）。
+     *
+     * <p>与 {@link #targetSpeedBig} 解耦的原因：{@code @Config} 字段若在运行期被程序写入，
+     * 会与 Dashboard 的配置快照形成双向同步冲突（写入被回退、之后手动改也失效）。
+     * 因此 dpad_up 只改这里，Dashboard 输入只作为「手动覆盖」按差值检测后同步到这里。
+     */
+    private int appliedSpeedBig = 0;
+    private int appliedSpeedSmall = 0;
+    /** 上一帧看到的 Dashboard 输入值，用于检测手动改动（差值触发，避免与程序写入互相覆盖） */
+    private int lastSeenTargetSpeedBig = 0;
+    private int lastSeenTargetSpeedSmall = 0;
 
     /** 每个发射器保留的最大样本数（超出丢最旧） */
     public static int maxShotsKept = 60;
@@ -153,8 +170,8 @@ public class AimModelCalibrationTuner extends LinearOpMode {
     private boolean lastB = false;
     private boolean lastX = false;
     private boolean lastY = false;
-    /** 左摇杆按下（无头模式切换）的上一帧状态，用于上升沿 */
-    private boolean lastStickButton = false;
+    /** GP1.dpad_right（切换有头/无头）的上一帧状态，用于上升沿 */
+    private boolean lastDpadRight = false;
 
     /** GP1.dpad_up（按当前模型装填发射参数）的上一帧状态，用于上升沿 */
     private boolean lastDpadUp = false;
@@ -163,8 +180,6 @@ public class AimModelCalibrationTuner extends LinearOpMode {
     /** 炮台模式：false = 保持相对车头 0°，true = 指向球门 */
     private boolean turretAimAtGoal = false;
 
-    /** 启动时锁定的标定仰角（{@link #measurePitch} 的快照），运行中不再变化 */
-    private double measurePitchPos = 0.5;
     /** 扳机"已武装"：启动后必须先松开 GP1.dpad_down 再按下，才允许发射 */
     private boolean fireArmed = false;
 
@@ -187,16 +202,14 @@ public class AimModelCalibrationTuner extends LinearOpMode {
         telemetry.addLine("GP1 dpad_down (hold): fire both triggers (forces feed)");
         telemetry.addLine("GP1 dpad_up: load speed from Dashboard model coefficients");
         telemetry.addLine("GP1 dpad_left: toggle turret 0 deg <-> point at goal");
+        telemetry.addLine("GP1 dpad_right: toggle head / no-head mode");
         telemetry.addLine("Pre-calibration: GP1 left stick X rotates turret (hold = stay)");
         telemetry.addLine("Press A: calibrate pose AND zero turret at current position");
-        telemetry.addLine("Dashboard: measurePitch (set BEFORE init) + targetSpeedBig/Small (tick/s)");
-        telemetry.addLine("One pitch per run: PitchModel 自带的 pitchPos 不参与档位划分");
+        telemetry.addLine("Dashboard: pitchBig/pitchSmall (live) + targetSpeedBig/Small (tick/s)");
+        telemetry.addLine("Dashboard pitchBig / pitchSmall: 两路仰角实时可调");
         telemetry.update();
 
         waitForStart();
-
-        // 标定仰角在此锁定：本次运行只测这一个仰角（init 前在 Dashboard 设定）
-        measurePitchPos = Math.max(0.0, Math.min(1.0, measurePitch));
 
         // ==== 强制视觉均值校准（与 FullTest 启动逻辑相同）====
         Pose2d calibratedPose = calibrateViaVision();
@@ -206,6 +219,12 @@ public class AimModelCalibrationTuner extends LinearOpMode {
         while (opModeIsActive() && gamepad1.a) {
             idle();
         }
+
+        // 初始化实际下发转速：以 Dashboard 当前输入为初值，之后靠差值检测手动改动
+        appliedSpeedBig = clamp(targetSpeedBig, 0, Shooter.BIG_PARAMS.flywheel.speedMax);
+        appliedSpeedSmall = clamp(targetSpeedSmall, 0, Shooter.SMALL_PARAMS.flywheel.speedMax);
+        lastSeenTargetSpeedBig = targetSpeedBig;
+        lastSeenTargetSpeedSmall = targetSpeedSmall;
 
         while (opModeIsActive()) {
             // ---- 定位（单帧推进点）----
@@ -224,22 +243,30 @@ public class AimModelCalibrationTuner extends LinearOpMode {
             } else {
                 chassis.update(gamepad1.left_stick_x, gamepad1.left_stick_y, gamepad1.right_stick_x);
             }
-            // 无头模式切换：FullTest 用 GP1.X，此处 X 已是「视觉重同步」，改用左摇杆按下（上升沿）
-            if (gamepad1.left_stick_button && !lastStickButton) {
+            // 无头模式切换：GP1.dpad_right 上升沿（X 已用于视觉重同步）
+            if (gamepad1.dpad_right && !lastDpadRight) {
                 chassis.exchangeUseNoHeadMode();
             }
-            lastStickButton = gamepad1.left_stick_button;
+            lastDpadRight = gamepad1.dpad_right;
 
             // ---- DPAD_UP：把飞轮目标转速设为「当前模型」在该射程下的计算结果 ----
-            // 仰角已由 measurePitch 固定，模型只剩一个档位；样本不足时不做任何改动
+            // 仰角由 Dashboard 实时给定、不参与转速模型；样本不足时不做任何改动
             if (gamepad1.dpad_up && !lastDpadUp) {
                 applyModelTargets(pose, goalPose());
             }
             lastDpadUp = gamepad1.dpad_up;
 
-            // ---- 飞轮目标转速：Dashboard 直接输入，下发前按各自 speedMax 钳制 ----
-            int speedBig = clamp(targetSpeedBig, 0, Shooter.BIG_PARAMS.flywheel.speedMax);
-            int speedSmall = clamp(targetSpeedSmall, 0, Shooter.SMALL_PARAMS.flywheel.speedMax);
+            // ---- 飞轮目标转速：Dashboard 手动改动 → 覆盖实际下发值（差值检测）----
+            if (targetSpeedBig != lastSeenTargetSpeedBig) {
+                appliedSpeedBig = clamp(targetSpeedBig, 0, Shooter.BIG_PARAMS.flywheel.speedMax);
+                lastSeenTargetSpeedBig = targetSpeedBig;
+            }
+            if (targetSpeedSmall != lastSeenTargetSpeedSmall) {
+                appliedSpeedSmall = clamp(targetSpeedSmall, 0, Shooter.SMALL_PARAMS.flywheel.speedMax);
+                lastSeenTargetSpeedSmall = targetSpeedSmall;
+            }
+            int speedBig = appliedSpeedBig;
+            int speedSmall = appliedSpeedSmall;
 
             // ---- 炮台模式切换：GP1.dpad_left 上升沿在「保持 0°」与「指向球门」间切换 ----
             if (gamepad1.dpad_left && !lastDpadLeft) {
@@ -254,8 +281,9 @@ public class AimModelCalibrationTuner extends LinearOpMode {
             }
             boolean triggerBig = gamepad1.dpad_down && fireArmed;
             boolean triggerSmall = triggerBig;
-            // 开放环下发平转目标（测试重载）：yaw 已在 aimYawAtGoal 内按 yawRange 钳制
-            turret.update(turretYaw, measurePitchPos, measurePitchPos,
+            // 开放环下发平转目标（测试重载）：yaw 已在 aimYawAtGoal 内按 yawRange 钳制；
+            // 两路仰角每帧从 Dashboard 读取，运行中修改立即生效
+            turret.update(turretYaw, clamp01(pitchBig), clamp01(pitchSmall),
                     speedBig, speedSmall, triggerBig, triggerSmall);
 
             // ---- 送球联动：扳机释放 → 强制供球，其余时间由 GP1 LB/RB 控制（与 FullTest 一致）----
@@ -307,6 +335,7 @@ public class AimModelCalibrationTuner extends LinearOpMode {
             telemetry.addLine("--- AimModelCalibration (team " + teamColor + ") ---");
             emitStatus(pose);
             emitAllShots();
+            turret.setTelemetry();
             telemetry.update();
 
             // ---- 定位可视化：Dashboard → Field 视图叠加当前融合位姿（含朝向箭头）----
@@ -339,6 +368,7 @@ public class AimModelCalibrationTuner extends LinearOpMode {
         turret.stop();
         telemetry.addLine("========== FINAL ==========");
         emitAllShots();
+        turret.setTelemetry();
         telemetry.update();
     }
 
@@ -419,7 +449,7 @@ public class AimModelCalibrationTuner extends LinearOpMode {
      * 按 Dashboard 手工填入的模型系数装填两路飞轮目标转速（GP1.dpad_up 触发）。
      *
      * <p>写入 {@link #targetSpeedBig} / {@link #targetSpeedSmall}（Dashboard 上可直接看到），
-     * 可再手动微调。仰角由 {@link #measurePitch} 固定，不参与装填。
+     * 可再手动微调。仰角由 {@link #pitchBig} / {@link #pitchSmall} 实时给定，不参与装填。
      */
     private void applyModelTargets(Pose2d pose, Pose2d goal) {
         applyModelTarget(true, rangeToGoal(true, pose, goal));
@@ -443,9 +473,9 @@ public class AimModelCalibrationTuner extends LinearOpMode {
                 0, big ? Shooter.BIG_PARAMS.flywheel.speedMax
                         : Shooter.SMALL_PARAMS.flywheel.speedMax);
         if (big) {
-            targetSpeedBig = speed;
+            appliedSpeedBig = speed;
         } else {
-            targetSpeedSmall = speed;
+            appliedSpeedSmall = speed;
         }
     }
 
@@ -540,6 +570,10 @@ public class AimModelCalibrationTuner extends LinearOpMode {
         emitShooter("shooterBig", turret.shooterBig, true, pose, goal);
         emitShooter("shooterSmall", turret.shooterSmall, false, pose, goal);
 
+        // ---- 实际下发转速 / 模型系数（dpad_up 装填后应在此更新）----
+        telemetry.addData("Applied speed B/S (tick/s)", "%d / %d", appliedSpeedBig, appliedSpeedSmall);
+        telemetry.addData("Model slope B/S", "%.2f / %.2f", speedSlopeBig, speedSlopeSmall);
+
         // ---- 已记录样本数 ----
         telemetry.addData("Shots big", "%d (%d hit)", shotsBig.size(), countHits(shotsBig));
         telemetry.addData("Shots small", "%d (%d hit)", shotsSmall.size(), countHits(shotsSmall));
@@ -631,7 +665,7 @@ public class AimModelCalibrationTuner extends LinearOpMode {
 
             // 标定前：GP1 左摇杆 X 手动平转（与 FullTest 相同：推右→顺时针，回中即停在当前角度）
             double yawRate = -gamepad1.left_stick_x * Math.toRadians(maxYawRateDegPerSec);
-            turret.updateManual(yawRate, measurePitchPos, measurePitchPos, 0, 0, false, false);
+            turret.updateManual(yawRate, clamp01(pitchBig), clamp01(pitchSmall), 0, 0, false, false);
 
             // 与 EKF 门控同口径：解算成功且未被拒（MIDDLE / 对侧 TAG 帧的位姿不进均值）
             boolean usable = mt1.isValid() && mt1.isHiveEstimated() && !mt1.isEkfUpdateRejected();
@@ -688,7 +722,7 @@ public class AimModelCalibrationTuner extends LinearOpMode {
             chassis.update(0, 0, 0);
             if (holdTurretZero) {
                 // 已在按下 A 时就地零位，这里以 0 为目标保持炮台不动
-                turret.update(0.0, measurePitchPos, measurePitchPos, 0, 0, false, false);
+                turret.update(0.0, clamp01(pitchBig), clamp01(pitchSmall), 0, 0, false, false);
             }
             RobotPosition.getInstance().update();
 
@@ -763,5 +797,10 @@ public class AimModelCalibrationTuner extends LinearOpMode {
 
     private static int clamp(int v, int lo, int hi) {
         return Math.max(lo, Math.min(hi, v));
+    }
+
+    /** 仰角舵机位置钳到行程 [0, 1] */
+    private static double clamp01(double v) {
+        return Math.max(0.0, Math.min(1.0, v));
     }
 }
