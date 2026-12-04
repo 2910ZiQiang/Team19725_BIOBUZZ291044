@@ -551,7 +551,7 @@ OpMode：`TurretManualTest`
 
 检查项：摇杆打到限位时是否**停住而不是绕整圈**、`Fire ready big/small` 是否随转速到位变真、电池电压跌落时飞轮是否仍能到位。
 
-> 注：本 OpMode 直接下发**目标角**（`−stickX × yawRange`），不经过 `updateManual` 的速率积分与三模式，因此 `RELATIVE / ABSOLUTE / GOAL` 的验证要在 `TeleOpMainBase`（GP2 X 循环）或 `AimModelCalibration`（GP2 X 循环）里做。
+> 注：本 OpMode 直接下发**目标角**（`−stickX × yawRange`），不经过 `updateManual` 的速率积分与三模式，因此 `RELATIVE / ABSOLUTE / GOAL` 的验证要在 `TeleOpMainBase`（GP2 X 循环）里做。
 
 ### 第 4 步：射程-转速模型标定 —— `AimModelCalibrationTuner`
 
@@ -563,37 +563,37 @@ OpMode：`AimModelCalibration`（group `Tuning`，[文件](file:///F:/github/BIO
 | --- | --- |
 | 左摇杆 / 右摇杆 X | 底盘平移 / 旋转 |
 | LB / RB | 集球器 吃球 / 输出 |
-| A / B | 把最近一发标为**大球 / 小球命中**（未标记的样本不参与回归） |
-| X | 位姿重置到本方 `ResetPose` |
-| Y | 撤销最近一条样本（两个发射器按时间取最新） |
+| A | 重新视觉复位（采集 `CALIB_DURATION_MS` 的 MT1 均值覆盖定位） |
+| X | 切换有头/无头模式 |
+| B | 切换炮台：保持 0° ⇄ 指向球门 |
+| Y | 切换「自动参数」：每帧用 `Shooter.solve` 的仰角 + 转速驱动炮台（随射程实时刷新），忽略 Dashboard 发射参数 |
+| 十字键 左 / 右 / 上 | 瞄准模式：小球 / 大球 / 共同（BOTH） |
+| 十字键 下（按住） | 释放当前瞄准模式允许的扳机（小球模式→小球、大球模式→大球、共同→两侧；上升沿记一发） |
 
-**副控（GP2）**
+本 OpMode **不使用副控**。指向球门时，平转方向按瞄准模式取：大球/小球 → 该炮台到球门点的方位，
+共同 → 两炮台方位的劣角平分线（超出 `yawRange` 时钳制）。
 
-| 按键 | 功能 |
-| --- | --- |
-| 左摇杆 X | 平转**角速度**（回中即停） |
-| X | 循环平转模式 `RELATIVE → ABSOLUTE → GOAL` |
-| 十字键 上/下 | 大球目标转速 ±`speedStep` |
-| 十字键 左/右 | 小球目标转速 ±`speedStep` |
-| RB / LB | 大球 / 小球扳机（按住释放，每个上升沿记一发） |
-
-**仰角由 Dashboard 的 `targetPitchBig` / `targetPitchSmall` 直接设置，不由手柄控制。**
+**仰角与转速**：默认由 Dashboard 的 `pitchBig` / `pitchSmall` 与 `targetSpeedBig` / `targetSpeedSmall` 给定；
+开启「自动参数」（Y）后改用模型解算值。
 
 流程：
 
 1. **先标定 M3/M6**：Dashboard → `PitchInterpCalibration` → 把大/小球分别摆到若干舵机位置，用量角器量出 α，按 `A`（大球）/ `B`（小球）记录；两球的表分开存储。
 2. Dashboard → 打开 `AimModelCalibration` → 点 **Start**（先开 Logging）。
-3. 上电时把车放在 `HypParams.ResetPoseRed/Blue` 对应的位置（X 重同步用同一参照点）。
+3. 上电时把车放在 `HypParams.ResetPoseRed/Blue` 对应的位置（A 视觉复位的参照点）。
 4. 把 `pitchBig` / `pitchSmall` 设成 M3/M6 标定点表中的位置（运行中可实时改）。
-5. 把车开到覆盖 30~85 in 的多个距离（至少 6 个点，含区间两端与中间），每个距离调转速直到稳定命中；出球用副控扳机，命中用主控 A（大球）/ B（小球）标记。
+5. 把车开到覆盖 30~85 in 的多个距离（至少 6 个点，含区间两端与中间），每个距离调转速直到稳定命中；出球用主控十字键下（按住），用十字键左/右/上选择只打小球 / 只打大球 / 两侧都打。
 6. 每发样本自动记录：`range / targetSpeed / actualSpeed / pitchPos / pitchDeg / cot(pitchDeg) / aimErrorDeg / ready / busV`（α 与 cot 由该球现有 M3/M6 换算）。
 7. **Stop** → 导出 CSV（Dashboard Logging）。程序外筛选样本并做最小二乘：
 
    ```text
-   hit == true && (!requireSettled || ready) && |aimErrorDeg| <= 2.0°
+   (!requireSettled || ready) && |aimErrorDeg| <= 2.0°
    M1/M4：x = range, y = cot(pitchDeg) → cotSlope / cotIntercept
    M2/M5：x = range, y = targetSpeed  → speedSlope / speedIntercept
    ```
+
+   > 本程序已不再提供「命中」标记，样本筛选只能依据 `ready` 与 `aimErrorDeg`；需要按命中筛选时，
+   > 请用 CSV 的时间戳与录像/人工记录对照。
 
 8. 把 `cotSlope/cotIntercept`、`speedSlope/speedIntercept` 与 M3/M6 的 `pos/deg` 数组抄回 [Shooter.java 静态块](file:///F:/github/BIOBUZZ/TeamCode/src/main/java/org/firstinspires/ftc/teamcode/Controllers/Turret/Shooter.java)。两个 OpMode 都**不会**自动写回（`PitchInterpCalibration` 运行中写入仅当次有效）。
 
