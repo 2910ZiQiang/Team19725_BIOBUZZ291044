@@ -69,8 +69,11 @@ import java.util.Locale;
  * 送球联动与 {@code FullTest} 相同：扳机释放期间集球器强制 {@code setGiveBall()}，
  * 忽略一操的吃球/吐出；扳机复位后恢复 GP1 LB 吃球 &gt; RB 吐出 &gt; 均未按则停转。
  * <b>仰角可实时调节</b>：大球与小球的仰角舵机位置分别由 Dashboard 的 {@link #pitchBig} /
- * {@link #pitchSmall} 给定，<b>运行中修改立即生效</b>（校准阶段与打点主循环都用当前值）；
- * {@code Shooter} 里 {@code PitchModel} 自带的 {@code pitchPos} 与射程区间完全不参与档位划分。
+ * {@link #pitchSmall} 给定，<b>运行中修改立即生效</b>（校准阶段与打点主循环都用当前值）。
+ * 记录样本时用现有插值模型（大球 M3 / 小球 M6，见 {@code Shooter.PitchInterpModel}）把
+ * {@code pitchPos} 换算成物理仰角，同时记录仰角与其余切，供程序外拟合
+ * {@code cot α = a·R + b} 与 {@code speed = k·R + n}。
+ * <b>使用顺序</b>：先用 {@code PitchInterpCalibration} 标定 M3/M6，再运行本程序采样本。
  *
  * <p><b>启动流程</b>：{@code waitForStart()} 之后先执行一次与 {@code FullTest} 完全相同的
  * 强制视觉均值校准——按 A 触发，采集 {@link #CALIB_DURATION_MS} 毫秒的 MT1 有效位姿并
@@ -419,18 +422,25 @@ public class AimModelCalibrationTuner extends LinearOpMode {
         final int targetSpeed;
         final double actualSpeed;
         final double pitch;
+        /** 由现有插值模型换算的物理仰角 (deg)；模型未标定时为 NaN */
+        final double pitchDeg;
+        /** 仰角余切 cot(pitchDeg)；模型未标定时为 NaN */
+        final double cotPitch;
         final double aimErrorDeg;
         final boolean ready;
         final double busV;
         boolean hit = false;
 
         ShotSample(long timeMs, double range, int targetSpeed, double actualSpeed,
-                   double pitch, double aimErrorDeg, boolean ready, double busV) {
+                   double pitch, double pitchDeg, double cotPitch,
+                   double aimErrorDeg, boolean ready, double busV) {
             this.timeMs = timeMs;
             this.range = range;
             this.targetSpeed = targetSpeed;
             this.actualSpeed = actualSpeed;
             this.pitch = pitch;
+            this.pitchDeg = pitchDeg;
+            this.cotPitch = cotPitch;
             this.aimErrorDeg = aimErrorDeg;
             this.ready = ready;
             this.busV = busV;
@@ -452,12 +462,20 @@ public class AimModelCalibrationTuner extends LinearOpMode {
         double aimErrorDeg = Math.toDegrees(Vector2D.normalizeAngle(
                 bearing - (pose.heading.toDouble() + turret.yawController.getCurrentYaw())));
 
+        double pitchPos = shooter.getTargetPitch();
+        // 直接复用该球现有插值模型（大球 M3 / 小球 M6）把舵机位置换算成物理仰角
+        double pitchDeg = shooter.getParams().pitchInterp.alphaDegForPos(pitchPos);
+        double cotPitch = Double.isFinite(pitchDeg)
+                ? 1.0 / Math.tan(Math.toRadians(pitchDeg)) : Double.NaN;
+
         ShotSample sample = new ShotSample(
                 System.currentTimeMillis(),
                 range,
                 shooter.getTargetSpeed(),
                 shooter.getVelocity(),
-                shooter.getTargetPitch(),
+                pitchPos,
+                pitchDeg,
+                cotPitch,
                 aimErrorDeg,
                 shooter.isReady(),
                 shooter.getBusVoltage());
@@ -620,8 +638,8 @@ public class AimModelCalibrationTuner extends LinearOpMode {
     /**
      * 单个发射器的实时状态。
      *
-     * <p>俯仰舵机没有位置反馈（见 {@code Shooter} 类注释），故「仰角」一栏显示的是
-     * <b>目标舵机位置</b>；真实发射仰角还需另行标定 {@code alpha(pitchPos)} 映射。
+     * <p>俯仰舵机没有位置反馈（见 {@code Shooter} 类注释），故原始量与「仰角」栏显示的是
+     * <b>目标舵机位置</b>；物理仰角与余切由该球现有插值模型（M3/M6）换算，模型未标定时显示 n/a。
      */
     private void emitShooter(String tag, Shooter shooter, boolean big, Pose2d pose, Pose2d goal) {
         telemetry.addData(tag + " power / ready", "%.2f / %s",
@@ -629,6 +647,13 @@ public class AimModelCalibrationTuner extends LinearOpMode {
         telemetry.addData(tag + " speed target (tick/s)", shooter.getTargetSpeed());
         telemetry.addData(tag + " speed current (tick/s)", "%.0f", shooter.getVelocity());
         telemetry.addData(tag + " pitchPos", "%.3f", shooter.getTargetPitch());
+        double pitchDeg = shooter.getParams().pitchInterp
+                .alphaDegForPos(shooter.getTargetPitch());
+        telemetry.addData(tag + " pitchDeg / cot",
+                Double.isFinite(pitchDeg)
+                        ? String.format(Locale.US, "%.1f / %.3f", pitchDeg,
+                        1.0 / Math.tan(Math.toRadians(pitchDeg)))
+                        : "n/a (interp model not calibrated)");
         telemetry.addData(tag + " range", "%.1f", rangeToGoal(big, pose, goal));
     }
 
@@ -683,9 +708,10 @@ public class AimModelCalibrationTuner extends LinearOpMode {
         for (int i = 0; i < shots.size(); i++) {
             ShotSample s = shots.get(i);
             telemetry.addLine(String.format(Locale.US,
-                    "%s#%d t=%.1fs r=%.1f v=%d/%.0f p=%.3f err=%.1f %s %s %.1fV",
+                    "%s#%d t=%.1fs r=%.1f v=%d/%.0f p=%.3f a=%.1f ct=%.3f err=%.1f %s %s %.1fV",
                     tag, i + 1, (s.timeMs - base) / 1000.0,
-                    s.range, s.targetSpeed, s.actualSpeed, s.pitch, s.aimErrorDeg,
+                    s.range, s.targetSpeed, s.actualSpeed, s.pitch,
+                    s.pitchDeg, s.cotPitch, s.aimErrorDeg,
                     s.hit ? "HIT" : "MISS", s.ready ? "RDY" : "-", s.busV));
         }
     }

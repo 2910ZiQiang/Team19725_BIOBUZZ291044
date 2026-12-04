@@ -278,6 +278,12 @@ public class HypParams {
     public static Pose2d BlueAudienceDown = new Pose2d(-14.5, 12.75, 0);
 
     /**
+     * 球门开口宽度 20 in 的半宽（英寸）。共同瞄准模式下两只炮台分别对准
+     * {@code (goal.x, goal.y ± GoalHalfWidthIn)} 两个端点（球门前沿沿 y 轴）。
+     */
+    public static double GoalHalfWidthIn = 10.0;
+
+    /**
      * 不可发射区（凸多边形，场坐标系，用于炮台自动瞄准的预载判定）。
      * <p>{@code null} 表示不启用——任何位置都视为可发射；判定点为底盘中心。
      * <p>位于该区域内时预载转速为 0、仰角取 {@code pitchMin}。todo: 实机标定后填入顶点

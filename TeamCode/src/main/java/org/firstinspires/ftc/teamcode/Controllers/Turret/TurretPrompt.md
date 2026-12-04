@@ -30,13 +30,16 @@
   - `update(speed, pitch, release)`：下发目标并返回 `isReady()`（飞轮稳态 + 俯仰动作时间）
   - `solve(robotPose, goalPose, relPos)`：自动瞄准解算，返回 `ShotSolution{yaw, range, pitch, speed}`
   - `setTrigger(release)`：只写扳机，不重算速度环
-  - `getMinPitch() / getMaxPitch()`：档位表的最低 / 最高仰角（预载的两个安全姿态）
+  - `getMinPitch() / getMaxPitch()`：插值标定表（M3/M6）的最低 / 最高舵机位置（预载的两个安全姿态）
     超参数（`Params`，大球 / 小球各一份实例：`BIG_PARAMS` / `SMALL_PARAMS`）：
   - `flywheel`: `FlywheelParams`（飞轮速度环全部参数，`BIG` / `SMALL` 两个静态实例），见 `utility/Shooter/`
   - `pitchMin` / `pitchMax`: 俯仰舵机可用位置范围
   - `pitchSettleTime`: 俯仰目标变更后视为到位的近似时间（秒）
-  - `pitchModels`: 离散仰角档位表（`pitchPos` / `minRange` / `maxRange` / `speedSlope` / `speedIntercept`），**必须按 `pitchPos` 升序**
-  - `pitchSwitchMargin`: 档位切换滞回裕量（英寸）
+  - 自动瞄准共 6 个模型，大球 M1~M3 / 小球 M4~M6，参数与标定表完全分开：
+    - `pitchCot`（M1/M4）：`cot α = cotSlope·R + cotIntercept`，含 `minRange` / `maxRange`
+    - `speedModel`（M2/M5）：`speed = speedSlope·R + speedIntercept`，含 `minRange` / `maxRange`
+    - `pitchInterp`（M3/M6）：`pitchPosPoints[]`（升序）/ `pitchDegPoints[]`，α↔舵机位置分段线性插值
+  - `pitchQuantStep`: 俯仰目标量化步长（默认 0.005），避免射程噪声逐帧重置俯仰到位计时
   - `preSpeedMax`: 预载最大转速
   - `speedDeadband`: 转速目标死区 (tick/s)
   - `triggerOnPos` / `triggerOffPos`: 扳机释放 / 关闭时目标舵机位置

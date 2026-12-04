@@ -46,7 +46,8 @@ import java.util.List;
  *   <li>Y（按下） → 切换预载开关（仅自动瞄准生效）</li>
  *   <li>LT / RT（按住） → 手动选择球门：红方 LT = AudienceDown、RT = AudienceUp，
  *       蓝方相反；MT1 非 MIDDLE 读数优先，无有效读数时保持本选择</li>
- *   <li>自动瞄准：A（按住） → 允许发射，同时持续刹车并停住底盘；RB → 强制释放两个扳机</li>
+ *   <li>自动瞄准：LB（按下） → 循环瞄准模式 共同 → 大球 → 小球（默认共同）；
+ *       A（按住） → 允许发射，同时持续刹车并停住底盘；RB → 强制释放两个扳机</li>
  *   <li>X（按下） → 循环手动平转模式 RELATIVE → ABSOLUTE → GOAL（仅手动瞄准生效）</li>
  *   <li>手动瞄准：左摇杆 Y → 小球仰角<b>速率</b>，右摇杆 Y → 大球仰角<b>速率</b>（回中即停在当前角度）；
  *       左摇杆 X → 平转角速度（回中停在当前角度）；十字键 上/下 → 大球转速步进，
@@ -107,6 +108,8 @@ public abstract class TeleOpMainBase extends LinearOpMode {
     private boolean autoAim = false;
     /** 预载开关，仅自动瞄准生效；Y 切换 */
     private boolean preloadEnabled = true;
+    /** 上一帧 GP2 LB 是否按住，用于识别按下边沿（自动瞄准时循环瞄准模式） */
+    private boolean prevLeftBumper = false;
 
     // ==================== 复位键运行时状态 ====================
 
@@ -199,6 +202,8 @@ public abstract class TeleOpMainBase extends LinearOpMode {
         telemetry.addData("P2: LT / RT", "Manual goal: Down / Up (RED), Up / Down (BLUE)");
         telemetry.addData("Auto: A", "Fire + Brake (hold)");
         telemetry.addData("Auto: RB", "Force release BOTH triggers");
+        telemetry.addData("Auto: LB", "Cycle aim mode: BOTH (default) / BIG / SMALL");
+        telemetry.addData("Goal half width", "%.1f in", HypParams.GoalHalfWidthIn);
         telemetry.addData("Manual: Sticks", "LstickY small pitch rate | RstickY big pitch rate | LstickX yaw rate");
         telemetry.addData("Manual: X", "Cycle yaw mode REL / ABS / GOAL");
         telemetry.addData("Manual: Dpad", "U/D big speed | L/R small speed");
@@ -292,6 +297,11 @@ public abstract class TeleOpMainBase extends LinearOpMode {
                     lastPitchTime = 0;
                 }
             }
+            // 自动瞄准时 GP2 LB 循环切换瞄准模式：BOTH → BIG → SMALL（默认 BOTH）
+            if (autoAim && gamepad2.left_bumper && !prevLeftBumper) {
+                turret.cycleAimMode();
+            }
+            prevLeftBumper = gamepad2.left_bumper;
             // A 松开过一次才重新武装：启动时与每次切模式后都要求重按
             if (!gamepad2.a) {
                 fireArmed = true;
@@ -355,6 +365,8 @@ public abstract class TeleOpMainBase extends LinearOpMode {
             telemetry.addData("Aim mode", autoAim ? "AUTO" : "MANUAL");
             if (autoAim) {
                 telemetry.addData("Preload", preloadEnabled ? "ON" : "OFF");
+                telemetry.addData("Auto aim mode", turret.getAimMode());
+                telemetry.addData("Auto aim mode effective", turret.getEffectiveAimMode());
             }
             // 车头与炮台共用的球门（单一来源，便于操作手确认"打的是哪一个门"）
             Pose2d sharedGoal = RobotPosition.getInstance().getGoalPose();

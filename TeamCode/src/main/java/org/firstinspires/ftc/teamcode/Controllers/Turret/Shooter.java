@@ -50,46 +50,181 @@ public class Shooter {
 
     // ==================== 超参数 ====================
 
+    // ==================== 自动瞄准模型（大球 M1~M3 / 小球 M4~M6） ====================
+
     /**
-     * 单个离散仰角档位：舵机位置、适用射程区间、射程 → 飞轮转速的线性回归模型。
+     * 射程 → 仰角模型（大球 M1 / 小球 M4）：余切线性回归。
      *
-     * <p>仰角只允许取有限个离散档位，每档对应固定的舵机位置；
-     * 射程落在 {@code [minRange, maxRange]} 内时，用 {@code speed = speedSlope·range + speedIntercept}
-     * 计算所需飞轮转速。所有数值均需实机标定。
+     * <p>{@code cot α = cotSlope · R + cotIntercept}，{@code α = atan2(1, cot α)}。
+     * 射程先钳到 {@code [minRange, maxRange]}（不做外推），α 单位 rad，参数按 deg 标定后换算。
      */
-    public static class PitchModel {
-        /** 俯仰舵机位置 */
-        public double pitchPos;
-        /** 适用射程下限 (英寸) */
-        public double minRange;
-        /** 适用射程上限 (英寸) */
-        public double maxRange;
-        /** 线性模型斜率 (tick/s)/in */
-        public double speedSlope;
-        /** 线性模型截距 (tick/s) */
-        public double speedIntercept;
+    public static class PitchCotModel {
+        /** 标定射程下限 (in) */
+        public double minRange = 30.0;
+        /** 标定射程上限 (in) */
+        public double maxRange = 85.0;
+        /** 余切模型斜率 (1/in) */
+        public double cotSlope = 0.0;
+        /** 余切模型截距（无量纲） */
+        public double cotIntercept = 0.0;
 
         /** 供 Forge / Dashboard 反射使用的空构造 */
-        public PitchModel() {
+        public PitchCotModel() {
         }
 
-        public PitchModel(double pitchPos, double minRange, double maxRange,
-                          double speedSlope, double speedIntercept) {
-            this.pitchPos = pitchPos;
-            this.minRange = minRange;
-            this.maxRange = maxRange;
-            this.speedSlope = speedSlope;
-            this.speedIntercept = speedIntercept;
+        /** @return 参数是否可用于解算（有限值且区间有效） */
+        public boolean isValid() {
+            return Double.isFinite(minRange) && Double.isFinite(maxRange)
+                    && minRange < maxRange
+                    && Double.isFinite(cotSlope) && Double.isFinite(cotIntercept);
         }
 
-        /** @return 该档位的射程区间是否包含 {@code range} */
-        public boolean covers(double range) {
-            return range >= minRange && range <= maxRange;
+        /** @return 射程对应的物理仰角 (rad)；射程钳到标定区间 */
+        public double alphaRadFor(double range) {
+            return Math.atan2(1.0, cotSlope * clampRange(range) + cotIntercept);
         }
 
-        /** @return 该档位在射程 {@code range} 下所需的飞轮转速 (tick/s) */
+        private double clampRange(double range) {
+            if (!(range > minRange)) {
+                return minRange;        // 含 NaN：退化为区间下限
+            }
+            return Math.min(range, maxRange);
+        }
+    }
+
+    /**
+     * 射程 → 飞轮转速模型（大球 M2 / 小球 M5）：{@code speed = speedSlope · R + speedIntercept}。
+     * 射程先钳到 {@code [minRange, maxRange]}（不做外推）。
+     */
+    public static class SpeedModel {
+        /** 标定射程下限 (in) */
+        public double minRange = 30.0;
+        /** 标定射程上限 (in) */
+        public double maxRange = 85.0;
+        /** 转速模型斜率 (tick/s)/in */
+        public double speedSlope = 0.0;
+        /** 转速模型截距 (tick/s) */
+        public double speedIntercept = 0.0;
+
+        /** 供 Forge / Dashboard 反射使用的空构造 */
+        public SpeedModel() {
+        }
+
+        /** @return 参数是否可用于解算（有限值且区间有效） */
+        public boolean isValid() {
+            return Double.isFinite(minRange) && Double.isFinite(maxRange)
+                    && minRange < maxRange
+                    && Double.isFinite(speedSlope) && Double.isFinite(speedIntercept);
+        }
+
+        /** @return 射程对应的飞轮转速 (tick/s，未按 speedMax 钳制)；射程钳到标定区间 */
         public int speedFor(double range) {
-            return (int) Math.round(speedSlope * range + speedIntercept);
+            return (int) Math.round(speedSlope * clampRange(range) + speedIntercept);
+        }
+
+        private double clampRange(double range) {
+            if (!(range > minRange)) {
+                return minRange;        // 含 NaN：退化为区间下限
+            }
+            return Math.min(range, maxRange);
+        }
+    }
+
+    /**
+     * 物理仰角 ↔ 俯仰舵机位置模型（大球 M3 / 小球 M6）：标定点分段线性插值。
+     *
+     * <p>{@code pitchPosPoints} 必须按升序排列，与 {@code pitchDegPoints}（实测仰角，deg）
+     * 一一对应，至少 2 点。α 超出标定表端点时取端点位置（不做外推）。
+     */
+    public static class PitchInterpModel {
+        /** 标定点的俯仰舵机位置（0~1，按升序） */
+        public double[] pitchPosPoints = new double[0];
+        /** 与 {@link #pitchPosPoints} 一一对应的实测物理仰角 (deg) */
+        public double[] pitchDegPoints = new double[0];
+
+        /** 供 Forge / Dashboard 反射使用的空构造 */
+        public PitchInterpModel() {
+        }
+
+        /** @return 标定点表是否可用于插值（长度一致、≥2 点、有限值、pos 严格升序） */
+        public boolean isValid() {
+            if (pitchPosPoints == null || pitchDegPoints == null) {
+                return false;
+            }
+            if (pitchPosPoints.length < 2 || pitchPosPoints.length != pitchDegPoints.length) {
+                return false;
+            }
+            for (int i = 0; i < pitchPosPoints.length; i++) {
+                if (!Double.isFinite(pitchPosPoints[i]) || !Double.isFinite(pitchDegPoints[i])) {
+                    return false;
+                }
+                if (i > 0 && !(pitchPosPoints[i] > pitchPosPoints[i - 1])) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /** @return 仰角 (deg) 对应的舵机位置；越界取表端点，模型非法返回 NaN */
+        public double posForAlphaDeg(double alphaDeg) {
+            if (!isValid()) {
+                return Double.NaN;
+            }
+            int n = pitchPosPoints.length;
+            for (int i = 0; i < n - 1; i++) {
+                double a0 = pitchDegPoints[i];
+                double a1 = pitchDegPoints[i + 1];
+                double lo = Math.min(a0, a1);
+                double hi = Math.max(a0, a1);
+                if (alphaDeg >= lo && alphaDeg <= hi) {
+                    if (a1 == a0) {
+                        return pitchPosPoints[i + 1];
+                    }
+                    double t = (alphaDeg - a0) / (a1 - a0);
+                    return pitchPosPoints[i] + (pitchPosPoints[i + 1] - pitchPosPoints[i]) * t;
+                }
+            }
+            // 超出标定表：取与 α 同侧的端点（表内 α 单调，方向由首尾决定）
+            boolean alphaAscending = pitchDegPoints[n - 1] >= pitchDegPoints[0];
+            if (Double.isNaN(alphaDeg)) {
+                return pitchPosPoints[0];
+            }
+            return (alphaDeg < Math.min(pitchDegPoints[0], pitchDegPoints[n - 1]) == alphaAscending)
+                    ? pitchPosPoints[0] : pitchPosPoints[n - 1];
+        }
+
+        /** @return 舵机位置对应的仰角 (deg)；越界取表端点，模型非法返回 NaN */
+        public double alphaDegForPos(double pos) {
+            if (!isValid()) {
+                return Double.NaN;
+            }
+            int n = pitchPosPoints.length;
+            for (int i = 0; i < n - 1; i++) {
+                double p0 = pitchPosPoints[i];
+                double p1 = pitchPosPoints[i + 1];
+                if (pos >= p0 && pos <= p1) {
+                    if (p1 == p0) {
+                        return pitchDegPoints[i + 1];
+                    }
+                    double t = (pos - p0) / (p1 - p0);
+                    return pitchDegPoints[i] + (pitchDegPoints[i + 1] - pitchDegPoints[i]) * t;
+                }
+            }
+            if (Double.isNaN(pos) || !(pos > pitchPosPoints[0])) {
+                return pitchDegPoints[0];
+            }
+            return pitchDegPoints[n - 1];
+        }
+
+        /**
+         * 整表替换（标定测试程序运行中写入）。
+         *
+         * @param posAscending 按升序排列的舵机位置
+         * @param alphaDeg     与之一一对应的实测仰角 (deg)
+         */
+        public void setPitchPoints(double[] posAscending, double[] alphaDeg) {
+            this.pitchPosPoints = (posAscending != null) ? posAscending.clone() : new double[0];
+            this.pitchDegPoints = (alphaDeg != null) ? alphaDeg.clone() : new double[0];
         }
     }
 
@@ -128,16 +263,16 @@ public class Shooter {
          * 俯仰舵机最小位置（机械行程下限）。
          *
          * <p>实机机械行程就是舵机全行程 <b>0~1</b>，故两项保持默认值，无需标定。
-         * 手动瞄准直接用这两个值做行程映射（摇杆可以推到底），自动瞄准的档位位置
+         * 手动瞄准直接用这两个值做行程映射（摇杆可以推到底），自动瞄准的解算结果
          * 由 {@link #solve} 钳进同一区间。
          */
         public double pitchMin = 0.0;
         /** 俯仰舵机最大位置（机械行程上限，见 {@link #pitchMin}） */
         public double pitchMax = 1.0;
 
-        // ---- 自动瞄准：预载与离散仰角档位 ----
+        // ---- 自动瞄准：预载与连续模型 ----
 
-        /** 该发射器预载最大飞轮转速 (tick/s)；预载解算超过该值时改用该值 + 最高仰角档 */
+        /** 该发射器预载最大飞轮转速 (tick/s)；预载解算超过该值时改用该值 + 当前解算仰角 */
         public int preSpeedMax = 2000;
 
         /**
@@ -150,23 +285,23 @@ public class Shooter {
          */
         public int speedDeadband = 20;
 
-        /**
-         * 仰角档位切换滞回裕量 (英寸)：射程超出当前档位区间但未超过该裕量时保持当前档位。
-         *
-         * <p>没有滞回时，射程在档位边界附近抖动会让俯仰目标逐帧跳变，不断重置
-         * {@link #pitchSettleTime} 的计时起点，使 {@link #isReady()} 永远不成立、扳机无法释放。
-         */
-        public double pitchSwitchMargin = 5.0;
+        /** 射程 → 仰角（余切回归），大球 M1 / 小球 M4 */
+        public PitchCotModel pitchCot = new PitchCotModel();
+
+        /** 射程 → 飞轮转速（线性回归），大球 M2 / 小球 M5 */
+        public SpeedModel speedModel = new SpeedModel();
+
+        /** 仰角 → 俯仰舵机位置（分段线性插值），大球 M3 / 小球 M6 */
+        public PitchInterpModel pitchInterp = new PitchInterpModel();
 
         /**
-         * 离散仰角档位表。每档给出适用射程区间与「射程 → 转速」线性模型；
-         * 空表时自动瞄准退化为 {@code pitchMax} + 转速 0。todo: 实机标定后填入。
+         * 俯仰目标量化步长（舵机位置）：解算结果按该步长取整后再下发。
          *
-         * <p><b>不要求表中按 {@code pitchPos} 排序</b>：{@link #getMinPitch()} / {@link #getMaxPitch()}
-         * 取全表最小/最大值，且 {@link #solve} 会把档位位置钳进机械行程，表内顺序与越界填错都不再
-         * 影响安全姿态。
+         * <p>连续模型下射程噪声会让俯仰目标每帧微跳，而 {@link #updateMechanisms} 只要
+         * 目标变化就会重置 {@link #pitchSettleTime} 的计时起点，导致 {@link #isReady()}
+         * 永远不成立、自动扳机无法释放。量化后亚步长变化不再改写目标。
          */
-        public PitchModel[] pitchModels = new PitchModel[0];
+        public double pitchQuantStep = 0.005;
 
         // ---- 扳机 ----
         /** 扳机释放（发射）时的舵机位置 */
@@ -197,16 +332,21 @@ public class Shooter {
     public static Params SMALL_PARAMS = new Params(FlywheelParams.SMALL);
 
     static {
-        // todo: 实机标定。以下仅为占位档位，用于验证解算流程与结构，数值必须实机重新测定。
-        //       档位按 pitchPos 升序；每档给出射程区间与该区间内「射程 → 转速」线性模型。
-        BIG_PARAMS.pitchModels = new PitchModel[]{
-                new PitchModel(0.30, 30.0, 50, 4.58, 1245),
-                new PitchModel(0.50, 50.0, 85, 4.58, 1245)
-        };
-        SMALL_PARAMS.pitchModels = new PitchModel[]{
-                new PitchModel(0.15, 30.0, 50, 3.84, 1360),
-                new PitchModel(0.30, 50.0, 85, 3.84, 1360)
-        };
+        // todo: 实机标定。共 6 个模型，大球 M1~M3 / 小球 M4~M6，参数与标定表互不共享：
+        //       M1/M4: cot α = a·R + b（程序外拟合后填 cotSlope/cotIntercept）
+        //       M2/M5: s = k·R + n（程序外拟合后填 speedSlope/speedIntercept）
+        //       M3/M6: α ↔ 俯仰舵机位置标定点（用 PitchInterpCalibration 标定后粘贴数组）
+        //       任一模型未填完时 solve 安全回退（pitchMax + 转速 0，即不自动发射）。
+        BIG_PARAMS.pitchCot.minRange = 30.0;
+        BIG_PARAMS.pitchCot.maxRange = 85.0;
+        BIG_PARAMS.speedModel.minRange = 30.0;
+        BIG_PARAMS.speedModel.maxRange = 85.0;
+
+        SMALL_PARAMS.pitchCot.minRange = 30.0;
+        SMALL_PARAMS.pitchCot.maxRange = 85.0;
+        SMALL_PARAMS.speedModel.minRange = 30.0;
+        SMALL_PARAMS.speedModel.maxRange = 85.0;
+
         // 大球扳机位置：关闭 0.65 / 释放 0.4
         BIG_PARAMS.triggerOffPos = 0.65;
         BIG_PARAMS.triggerOnPos = 0.4;
@@ -244,8 +384,6 @@ public class Shooter {
     /** 最近一次下发的扳机状态：true = 释放（发射） */
     private boolean triggerReleased = false;
 
-    /** 最近一次自动瞄准选中的仰角档位；用于 {@link #selectPitchModel(double)} 的切换滞回 */
-    private PitchModel selectedModel;
     /** 上一次的俯仰目标，用于检测目标变更 */
     private double lastPitchCommand = Double.NaN;
     /** 俯仰目标最近一次变更的时刻 (秒) */
@@ -362,16 +500,21 @@ public class Shooter {
 
     /**
      * 自动瞄准解算：由车辆位姿、球门位姿与发射器相对位置，解出所需平转角、射程，
-     * 并按离散仰角档位表选择俯仰舵机位置与飞轮转速。
+     * 再按本发射器的 3 个连续模型（M1/M4 仰角、M2/M5 转速、M3/M6 仰角插值）算出俯仰位置与转速。
      *
      * <p>计算步骤：
      * <ol>
      *   <li>发射器地面投影 {@code p_s = p + R(θ)·relPos}；</li>
      *   <li>方位角 {@code β = atan2(y_g - y_s, x_g - x_s)}，所需平转角 {@code yaw = wrap(β - θ)}；</li>
      *   <li>射程 {@code d = ||p_g - p_s||}；</li>
-     *   <li>在档位表中取覆盖 {@code d} 且转速最小的一档（无覆盖时取区间最近的一档）；</li>
-     *   <li>把 {@code d} 钳到该档标定区间后代入转速模型，再按 {@code speedMax} 钳制。</li>
+     *   <li>仰角模型：{@code α = atan2(1, a·d̂ + b)}，{@code d̂} 为钳到标定区间的射程；</li>
+     *   <li>插值模型：{@code α} 按标定点分段线性插值得到俯仰舵机位置，再按
+     *       {@link Params#pitchQuantStep} 量化；</li>
+     *   <li>转速模型：{@code s = k·d̂ + n}，取整后按 {@code speedMax} 钳制。</li>
      * </ol>
+     *
+     * <p>本方法只负责由位姿求 yaw 与射程，模型计算统一委托 {@link #solveAtRange(double, double)}，
+     * 保证与"上层直接给射程"的路径共用同一份模型实现。
      *
      * @param robotPose 车辆位姿（场坐标系，x 车头方向基准）
      * @param goalPose  球门位置（仅 x/y 有效）
@@ -382,102 +525,35 @@ public class Shooter {
         Vector2D shooterPos = AimGeometry.shooterGroundPos(robotPose, relPos);
         double range = AimGeometry.rangeTo(shooterPos, goalPose);
         double yaw = AimGeometry.bodyYaw(robotPose, shooterPos, goalPose);
+        return solveAtRange(yaw, range);
+    }
 
-        PitchModel model = selectPitchModel(range);
-        if (model == null) {
-            // 档位表为空：退化为最高仰角 + 转速 0，保持机构安全
+    /**
+     * 用给定的平转角与射程套用本发射器的 3 个连续模型。
+     *
+     * <p>供上层在"射程不由球门点距离决定"时（例如共同瞄准模式按炮台指向到球门前沿的
+     * 距离计算射程）直接传入射程；{@link #solve} 也委托本方法，保证模型只有一份实现。
+     *
+     * @param yaw   所需平转角（rad，0 = 车头，逆时针为正）
+     * @param range 射程（英寸，模型内部再钳到标定区间）
+     * @return 解算结果；模型未标定时退化为最高仰角 + 转速 0
+     */
+    public ShotSolution solveAtRange(double yaw, double range) {
+        if (!params.pitchCot.isValid() || !params.speedModel.isValid()
+                || !params.pitchInterp.isValid()) {
+            // 任一模型未标定：退化为最高仰角 + 转速 0，保持机构安全
             return new ShotSolution(yaw, range, params.pitchMax, 0);
         }
-        // 转速模型只在该档的标定区间内有效：滞回期间射程可能已越出区间
-        // （见 selectPitchModel 第 2 步），此时必须把射程钳回区间端点再算转速，
-        // 否则就是把标定区间外的线性模型外推，转速可能偏大/偏小、甚至顶到 speedMax
-        // 导致 isSettled() 永不成立（该档位附近发不出去）。俯仰仍取该档（滞回本意）。
-        double modelRange = clampToModelInterval(model, range);
-        // 档位位置必须落在机械行程内：标定表填错（越界/NaN）时不能把越界值当目标下发，
-        // 否则 updateMechanisms 会静默钳到端点，名义档位与真实姿态不一致
-        return new ShotSolution(yaw, range, clampPitch(model.pitchPos),
-                clampSpeed(model.speedFor(modelRange)));
-    }
-
-    /**
-     * 把射程钳到该档位的标定区间 {@code [minRange, maxRange]} 内。
-     *
-     * <p>用于转速模型：模型只在标定过的射程区间内成立，区间外只能是"边界取值"，
-     * 不能外推。俯仰档位本身仍由 {@link #selectPitchModel(double)} 的滞回决定。
-     *
-     * @param model 已选中的档位
-     * @param range 实际射程（英寸）
-     * @return 用于查转速模型的射程（英寸）
-     */
-    private static double clampToModelInterval(PitchModel model, double range) {
-        if (!(range > model.minRange)) {
-            return model.minRange;      // 含 NaN：退化为区间下限
+        // M1/M4: 射程 → 仰角；M3/M6: 仰角 → 舵机位置
+        double alphaRad = params.pitchCot.alphaRadFor(range);
+        double pos = params.pitchInterp.posForAlphaDeg(Math.toDegrees(alphaRad));
+        // 量化：避免射程噪声让俯仰目标逐帧微跳、反复重置俯仰到位计时
+        if (params.pitchQuantStep > 0) {
+            pos = Math.round(pos / params.pitchQuantStep) * params.pitchQuantStep;
         }
-        if (range > model.maxRange) {
-            return model.maxRange;
-        }
-        return range;
-    }
-
-    /**
-     * 选择仰角档位：优先取覆盖该射程且所需转速最小的一档；
-     * 若无档位覆盖，取射程区间距离最近的一档（速度随后由 {@link #clampSpeed(int)} 钳制）。
-     *
-     * <p><b>切换滞回</b>：一旦选中某档，只要射程仍在该档区间外 {@link Params#pitchSwitchMargin}
-     * 以内就保持不动。否则射程在档位边界附近抖动时，俯仰目标与转速目标会逐帧跳变，
-     * 不断重置 {@link #pitchSettleTime} 的计时与 {@link FlywheelCalculator} 的稳态计数，
-     * 导致 {@link #isReady()} 永远不成立、扳机无法释放。
-     */
-    private PitchModel selectPitchModel(double range) {
-        PitchModel[] models = params.pitchModels;
-        if (models == null) {
-            selectedModel = null;
-            return null;
-        }
-
-        // 1) 覆盖该射程且所需转速最小的一档
-        PitchModel best = null;
-        int bestSpeed = Integer.MAX_VALUE;
-        for (PitchModel model : models) {
-            if (model == null || !model.covers(range)) {
-                continue;
-            }
-            int speed = model.speedFor(range);
-            if (speed < bestSpeed) {
-                bestSpeed = speed;
-                best = model;
-            }
-        }
-
-        // 2) 滞回：只在"射程已越出当前档区间、但还没超出裕量"时保持当前档。
-        //    旧实现把区间内也一并保持，使第 1 步的"取所需转速最小"在首次选档后基本失效，
-        //    射程落在两档重叠区时永远不再切换（可能在重叠区用错档 → 仰角与转速都偏）。
-        //    区间内允许换到更省转速的档；越出区间后由 pitchSwitchMargin 挡住边界抖动。
-        double margin = params.pitchSwitchMargin;
-        if (selectedModel != null && selectedModel != best
-                && !selectedModel.covers(range)
-                && range >= selectedModel.minRange - margin
-                && range <= selectedModel.maxRange + margin) {
-            best = selectedModel;
-        }
-
-        // 3) 无档位覆盖（且已超出滞回裕量）：取射程区间距离最近的一档
-        if (best == null) {
-            double bestDistance = Double.MAX_VALUE;
-            for (PitchModel model : models) {
-                if (model == null) {
-                    continue;
-                }
-                double distance = (range < model.minRange) ? (model.minRange - range)
-                        : (range > model.maxRange) ? (range - model.maxRange) : 0;
-                if (distance < bestDistance) {
-                    bestDistance = distance;
-                    best = model;
-                }
-            }
-        }
-        selectedModel = best;
-        return best;
+        // M2/M5: 射程 → 转速
+        return new ShotSolution(yaw, range, clampPitch(pos),
+                clampSpeed(params.speedModel.speedFor(range)));
     }
 
     /** 把转速钳制到 [0, speedMax] */
@@ -504,18 +580,15 @@ public class Shooter {
     }
 
     /**
-     * @return 离散档位中的最低仰角（档位表为空或全为非法值时返回 {@link Params#pitchMin}）。
-     *
-     * <p>取<b>全表最小值</b>而非首元素：档位表<b>不再要求</b>按 {@code pitchPos} 升序排列，
-     * 排序错误不会再把"安全姿态"算错（旧实现直接读 {@code models[0]}，见 TurretGuide §13#8）。
+     * @return 插值标定表中的最低俯仰位置（表为空/非法时返回 {@link Params#pitchMin}）。
      */
     public double getMinPitch() {
         double min = Double.POSITIVE_INFINITY;
-        PitchModel[] models = params.pitchModels;
-        if (models != null) {
-            for (PitchModel model : models) {
-                if (model != null && Double.isFinite(model.pitchPos) && model.pitchPos < min) {
-                    min = model.pitchPos;
+        double[] points = params.pitchInterp.pitchPosPoints;
+        if (points != null) {
+            for (double pos : points) {
+                if (Double.isFinite(pos) && pos < min) {
+                    min = pos;
                 }
             }
         }
@@ -523,17 +596,15 @@ public class Shooter {
     }
 
     /**
-     * @return 离散档位中的最高仰角（档位表为空或全为非法值时返回 {@link Params#pitchMax}）。
-     *
-     * <p>同 {@link #getMinPitch()}：取全表最大值，不依赖表内顺序。
+     * @return 插值标定表中的最高俯仰位置（表为空/非法时返回 {@link Params#pitchMax}）。
      */
     public double getMaxPitch() {
         double max = Double.NEGATIVE_INFINITY;
-        PitchModel[] models = params.pitchModels;
-        if (models != null) {
-            for (PitchModel model : models) {
-                if (model != null && Double.isFinite(model.pitchPos) && model.pitchPos > max) {
-                    max = model.pitchPos;
+        double[] points = params.pitchInterp.pitchPosPoints;
+        if (points != null) {
+            for (double pos : points) {
+                if (Double.isFinite(pos) && pos > max) {
+                    max = pos;
                 }
             }
         }
