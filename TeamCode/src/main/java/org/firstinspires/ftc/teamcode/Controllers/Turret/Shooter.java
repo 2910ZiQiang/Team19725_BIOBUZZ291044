@@ -141,7 +141,7 @@ public class Shooter {
         public double[] pitchPosPoints = new double[0];
         /** 与 {@link #pitchPosPoints} 一一对应的实测物理仰角 (deg) */
         public double[] pitchDegPoints = new double[0];
-
+        
         /** 供 Forge / Dashboard 反射使用的空构造 */
         public PitchInterpModel() {
         }
@@ -346,6 +346,15 @@ public class Shooter {
         SMALL_PARAMS.pitchCot.maxRange = 85.0;
         SMALL_PARAMS.speedModel.minRange = 30.0;
         SMALL_PARAMS.speedModel.maxRange = 85.0;
+
+        // M3（大球）/ M6（小球）：仰角 ↔ 俯仰舵机位置标定点。
+        // 第一维为舵机位置（必须升序、与仰角一一对应），第二维为实测物理仰角 (deg)。
+        BIG_PARAMS.pitchInterp.setPitchPoints(
+                new double[]{0.0, 0.2, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0},
+                new double[]{72.75, 69.7, 62.4, 58.35, 54.8, 50.8, 48.3, 46.55, 45.85});
+        SMALL_PARAMS.pitchInterp.setPitchPoints(
+                new double[]{0.0, 0.1, 0.2, 0.3, 0.4, 0.5},
+                new double[]{61.5, 59.8, 57.5, 53.8, 49.85, 45.8});
 
         // 大球扳机位置：关闭 0.65 / 释放 0.4
         BIG_PARAMS.triggerOffPos = 0.65;
