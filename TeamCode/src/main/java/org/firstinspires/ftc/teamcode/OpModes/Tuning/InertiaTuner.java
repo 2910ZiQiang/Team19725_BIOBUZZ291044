@@ -221,6 +221,14 @@ public class InertiaTuner extends LinearOpMode {
                 // 稳态窗口只收到 1 帧，后面两点比值无从算起。
                 if ((phaseTimer.seconds() >= settleSec && windowFilled(targetA))
                         || phaseTimer.seconds() >= maxWaitSec) {
+                    // 超时被迫推进时一定要留证据：这一档的两个稳态点若有一个是假的，
+                    // 两点比值就是假的，J 会系统性偏。日志里能靠这行反查。
+                    if (!windowFilled(targetA)) {
+                        logger.log(String.format(Locale.US,
+                                "# WARN phase2 timeout at %.1f s, %d steady NOT ready: %s"
+                                        + " -> J will be biased, raise maxWaitSec",
+                                phaseTimer.seconds(), targetA, estimator.steadyWhy(targetA)));
+                    }
                     phase = 3;
                     phaseTimer.reset();
                     logger.log("# seq: step up to " + targetB);
@@ -231,6 +239,11 @@ public class InertiaTuner extends LinearOpMode {
                 shooter.update();
                 if ((phaseTimer.seconds() >= settleSec && windowFilled(targetB))
                         || phaseTimer.seconds() >= maxWaitSec) {
+                    if (!windowFilled(targetB)) {
+                        logger.log(String.format(Locale.US,
+                                "# WARN phase3 timeout at %.1f s, %d steady NOT ready: %s",
+                                phaseTimer.seconds(), targetB, estimator.steadyWhy(targetB)));
+                    }
                     phase = 4;
                     phaseTimer.reset();
                     logger.log("# seq: done, holding " + targetB);
@@ -275,6 +288,15 @@ public class InertiaTuner extends LinearOpMode {
                 shooter.getDuty(), shooter.getCurrent());
         telemetry.addData("vbus / settled", "%.2f V / %s",
                 shooter.getBusVoltage(), shooter.isSettled());
+
+        // ---- 卡住时最想知道的两件事：这一档还差多少、估计器在等什么 ----
+        int watch = (phase >= 3) ? targetB : targetA;
+        telemetry.addData("steady", "%d -> %s", watch, estimator.steadyWhy(watch));
+        telemetry.addData("quasi gate", "%s (quasi=%s, 趋势=%.4f/%.4f)",
+                estimator.quasiWhy, estimator.quasiNow,
+                estimator.dutyTrendLast, estimator.quasiDutyDrift);
+        telemetry.addData("phase timer", "%.1f s (换档须: >=%.1f s 且 steady ok, 或 >=%.1f s 强制)",
+                phaseTimer.seconds(), settleSec, maxWaitSec);
 
         if (!hasSnap) {
             telemetry.addLine("--- inertia: waiting for a saturated segment + steady point ---");

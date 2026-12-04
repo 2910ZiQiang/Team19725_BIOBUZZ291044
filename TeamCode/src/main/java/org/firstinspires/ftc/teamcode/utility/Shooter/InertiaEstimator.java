@@ -383,6 +383,7 @@ public class InertiaEstimator {
                 curN = 0;
             }
             qsN = 0;
+            qsND = 0;
             quasiNow = false;
             return maybeSolve(target, t);
         }
@@ -391,18 +392,31 @@ public class InertiaEstimator {
         // 控制器的 settled 要求 |e| 连续 10 帧落在 ±eBand 内；大惯量时环路增益小、
         // 末段爬升很慢，这个标志会反复闪烁（实测 k=3 时整个序列只闪了 1 次），
         // 于是稳态会话永远攒不满、估计器无解。这里改用「看转速本身是否已经不动」：
-        // 最近 0.8 s 内转速 (max−min) 不超过 2.5 个量化台阶、均值已进入目标 ±2%，
-        // 且占空比在这 0.8 s 内也不再漂移（转速先到、占空比后到，见 dutySteady）。
+        // 最近 0.8 s 内转速 (max−min) 不超过 4 个量化台阶、均值已进入目标 ±3%，
+        // 且占空比在这 0.8 s 内也不再单向漂移（转速先到、占空比后到，见 dutySteady）。
+        // 这三档门限都是用真实稳态数据标定出来的，见各字段的 javadoc。
         pushQuasi(omega);
         pushQuasiD(duty);
-        boolean quasi = quasiSteady(target) && dutySteady();
+        boolean speedOk = quasiSteady(target);
+        boolean dutyOk = dutySteady();
+        if (speedOk && !dutyOk) {
+            quasiWhy = String.format(Locale.US, "占空比还在收敛 (趋势 %.4f > %.4f)",
+                    dutyTrendLast, quasiDutyDrift);
+        }
+        boolean quasi = speedOk && dutyOk;
         quasiNow = quasi;
 
         // ---- 稳态窗口 ----
         // 只用估计器自己的准稳态判断，不看控制器的 settled：settled 是「刚入死区」
         // 的一瞬间，之后立刻清零，用来触发稳态采样会只收到寥寥几帧。
-        if (quasi && !Double.isNaN(vbus) && vbus > 6.0) {
-            pushSteady(target, omega, duty, vbus);
+        //
+        // 母线电压无效时不能直接丢掉稳态点：台架上若一个 VoltageSensor 都没配
+        // （getBusVoltage() 返回 NaN），这道门就会让稳态窗口永远空着、阶段 2 永久卡死，
+        // 而现场看到的只是「一直没结果」。这里退回标称电压继续采，代价只是
+        // sesVm 略微失真（它只影响 γ 与 ω_inf，不影响 J —— J 只由 G 与 ke/R 决定）。
+        double vUse = (!Double.isNaN(vbus) && vbus > 6.0) ? vbus : vBusNominal;
+        if (quasi) {
+            pushSteady(target, omega, duty, vUse);
             // 解出过一次之后不能就此冻结：稳态窗口还在继续攒，第二档的稳态点
             // 往往比第一档晚到很久，冻结会把「只有一个稳态点」时算出的差结果
             // 当成最终答案（实测 k=0.5 时正好卡在这个坑里）。
@@ -441,20 +455,30 @@ public class InertiaEstimator {
     /** 准稳态观察窗口 (s) */
     public double quasiWinSec = 0.8;
 
-    /** 窗口内 (max−min) 允许的量化台阶数 */
-    public double quasiBandSteps = 2.5;
+    /**
+     * 窗口内 (max−min) 允许的量化台阶数。
+     *
+     * <p>实测（tools/tuning/out/big_2012/quasi_calib2.py → quasi_calib2.txt）：四个样本的
+     * 真稳态 0.8 s 窗内转速极差中位是 40~60 tick/s，即 2~3 个台阶；而门限取 2.5 个台阶时
+     * 通过率只有 0~3.5%。取 4.0 后通过率 78%~100%。控制器自身的死区
+     * {@code eBand = max(2·quant, 0.02·ω*)} 在 1600 档就是 40 tick/s（2 个台阶），
+     * 所以 4 个台阶已经和「控制器认为到位了」同量级，再严就是自欺。
+     */
+    public double quasiBandSteps = 4.0;
 
     /**
      * 均值允许偏离目标的比例。
      *
      * <p>曾用 3%，但三倍惯量下测到的「稳态点」占空比偏高 4.7%（0.6731 vs 真值 0.6428），
-     * 导致两点相减得到的比值从 214 漂到 295、J 低估 19%。
+     * 导致两点相减得到的比值从 214 漂到 295、J 低估 19%，所以一度收到 2%。
      *
-     * <p>但这道门不能当「换档条件」用：τ_p 被放大 k 倍后，误差衰减到 2% 所需时间约为
-     * {@code τ_p·ln(50)}，k=3 时是 8.7 s，比 OpMode 的 maxWaitSec 还长，序列会被强行
-     * 推进而攒不到点。所以自动序列必须把 {@code maxWaitSec} 放宽（见 InertiaTuner）。
+     * <p>但 2% 比控制器自己的死区还窄（1600 档 eBand=40 tick/s 是 2.5%），等于要求
+     * 「比到位更到位」。实测真稳态窗的均值偏差中位只有 0.07%~0.18%，2% 与 3% 对
+     * 稳态数据几乎没有区别；真正卡死的是占空比那道门（见 {@link #quasiDutyDrift}）。
+     * 故回到 3%：既不会把爬升段当成稳态（爬升段偏差动辄 10% 以上），也不会把
+     * 正常的死区内抖动挡在外面。
      */
-    public double quasiTolFrac = 0.02;
+    public double quasiTolFrac = 0.03;
 
     private static final int QS_N = 48;
     private final double[] qsW = new double[QS_N];
@@ -497,30 +521,58 @@ public class InertiaEstimator {
         if (qsND < QS_N) qsND++;
     }
 
-    /** 占空比在观察窗口内的漂移上限（占空比单位） */
-    public double quasiDutyDrift = 0.010;
+    /**
+     * 占空比在观察窗口内的「趋势」上限：窗口后半均值与前半均值之差（占空比单位）。
+     *
+     * <p><b>为什么不用极差 (max−min)</b>：实测四个样本的真稳态（不含打枪）0.8 s 窗，
+     * 占空比极差中位就有 0.0200~0.0403、p90 到 0.0718，而换档后 PI 收敛期的漂移
+     * 约 0.065 —— 两者只差 1.4~2.7 倍，任何单一门限要么误杀真稳态、要么把半路
+     * 占空比当稳态。这正是 Tune6.8 卡在阶段 2 的直接原因：设 0.010 时真稳态窗
+     * 通过率只有 0~3.5%，{@code dutySteady()} 恒假 ⇒ {@code pushSteady} 从不执行
+     * ⇒ {@code sesCnt} 永远到不了 {@code ssWindow} ⇒ {@code steadyReady()} 恒假
+     * ⇒ 序列只能等 {@code maxWaitSec} 超时才推进。
+     *
+     * <p><b>趋势判据为什么可行</b>：把窗口对半切，比较前后半均值。零均值的量化抖动
+     * 在两次平均里互相抵消（实测真稳态中位 0.0020~0.0040），而 PI 尚未收敛时的
+     * 单调漂移几乎全部保留。区分度从 1.4~2.7 倍拉到 5~10 倍。
+     *
+     * <p>默认 0.008 时四个样本、全部档位的真稳态窗通过率 78%~99%。
+     */
+    public double quasiDutyDrift = 0.008;
 
     /**
-     * 占空比是否也已经不再漂移。
+     * 占空比是否也已经不再漂移（趋势判据，见 {@link #quasiDutyDrift}）。
      *
      * <p>转速先到、占空比后到：PI 的积分项要等误差完全衰减才停止变化。三倍惯量下
      * 实测转速在第 2.5 s 就稳住 1600，占空比却还要 3 s 才从 0.7296 降到 0.6644
      * （同档真值 0.6428）。用半路的占空比当稳态点，两点比值偏高 20%、J 低估 14%。
      *
      * <p>这里不要求它「准」——准是 {@link #quasiTolFrac} 管的事；只要求它在这个窗口
-     * 里不再变化，说明 PI 已经收敛。
+     * 里不再单向变化，说明 PI 已经收敛。
      */
+    /**
+     * 上一次 {@link #dutySteady()} 算出的占空比趋势值（后半均值−前半均值），诊断用。
+     */
+    public double dutyTrendLast = Double.NaN;
+
     private boolean dutySteady() {
         int need = (int) Math.ceil(quasiWinSec / Math.max(1e-3, lastDtGuess));
         need = Math.max(4, Math.min(QS_N - 1, need));
         if (qsND < need) return false;
-        double mn = Double.MAX_VALUE, mx = -Double.MAX_VALUE;
-        for (int k = 1; k <= need; k++) {
-            double v = qsD[(qsHeadD - k + QS_N) % QS_N];
-            if (v < mn) mn = v;
-            if (v > mx) mx = v;
+        int half = need / 2;
+        if (half < 2) return true;
+        double early = 0;
+        for (int k = 1; k <= half; k++) {
+            early += qsD[(qsHeadD - k + QS_N) % QS_N];
         }
-        return (mx - mn) <= quasiDutyDrift;
+        double late = 0;
+        for (int k = half + 1; k <= need; k++) {
+            late += qsD[(qsHeadD - k + QS_N) % QS_N];
+        }
+        early /= half;
+        late /= (need - half);
+        dutyTrendLast = Math.abs(late - early);
+        return dutyTrendLast <= quasiDutyDrift;
     }
 
     /**
@@ -532,13 +584,24 @@ public class InertiaEstimator {
     public boolean quasiNow = false;
 
     /**
+     * 「为什么还不是准稳态」的人话说明（遥测用）。
+     *
+     * <p>调参现场最怕的就是「卡住但不知道卡在哪」。四道门任一不过都会在这里留下
+     * 一句可以直接照做的提示，例如 {@code "转速还在动 240 > 80 (4.0 台阶)"}。
+     */
+    public String quasiWhy = "";
+
+    /**
      * @return 最近 {@link #quasiWinSec} 内转速是否已经「不动了」，且均值到达目标附近。
      */
     private boolean quasiSteady(double target) {
         if (target <= 1.0) return false;
         int need = (int) Math.ceil(quasiWinSec / Math.max(1e-3, lastDtGuess));
         need = Math.max(4, Math.min(QS_N - 1, need));
-        if (qsN < need) return false;
+        if (qsN < need) {
+            quasiWhy = String.format(Locale.US, "窗口未填满 %d/%d 帧", qsN, need);
+            return false;
+        }
         double mn = Double.MAX_VALUE, mx = -Double.MAX_VALUE, sum = 0;
         for (int k = 1; k <= need; k++) {
             double v = qsW[(qsHead - k + QS_N) % QS_N];
@@ -547,8 +610,18 @@ public class InertiaEstimator {
             sum += v;
         }
         double mean = sum / need;
-        if ((mx - mn) > quasiBandSteps * quantStepGuess) return false;
-        return Math.abs(mean - target) <= quasiTolFrac * target;
+        if ((mx - mn) > quasiBandSteps * quantStepGuess) {
+            quasiWhy = String.format(Locale.US, "转速还在动 %.0f > %.0f (%.1f 台阶)",
+                    mx - mn, quasiBandSteps * quantStepGuess, quasiBandSteps);
+            return false;
+        }
+        if (Math.abs(mean - target) > quasiTolFrac * target) {
+            quasiWhy = String.format(Locale.US, "转速未到 target %.0f (偏 %+.0f, 容差 %.0f)",
+                    mean, mean - target, quasiTolFrac * target);
+            return false;
+        }
+        quasiWhy = "ok";
+        return true;
     }
 
     /**
@@ -1225,6 +1298,23 @@ public class InertiaEstimator {
         int si = findSession(target, false);
         if (si < 0) return false;
         return sesValid[si] && sesSd[si] <= ssMaxSd && sesCnt[si] >= ssWindow;
+    }
+
+    /**
+     * 某个目标档位距离「稳态点可用」还差什么（人话，遥测用）。
+     *
+     * <p>{@link #steadyReady} 只说「行/不行」，现场卡住时看不出是「帧数不够」
+     * 还是「抖得厉害」。这里把两者的实际数字报出来。
+     *
+     * @param target 目标转速 (tick/s)
+     * @return 例如 {@code "n=12/36 sd=8.6/30"} 或 {@code "ok"} 或 {@code "该档位还没采到点"}
+     */
+    public String steadyWhy(double target) {
+        int si = findSession(target, false);
+        if (si < 0) return "该档位还没采到点 (四道门未过: " + quasiWhy + ")";
+        return String.format(Locale.US, "n=%d/%d sd=%.1f/%.0f %s",
+                Math.min(sesCnt[si], ssWindow), ssWindow, sesSd[si], ssMaxSd,
+                steadyReady(target) ? "ok" : "");
     }
 
     /** @return 单行摘要（遥测/日志用） */
