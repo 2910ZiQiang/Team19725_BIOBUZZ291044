@@ -1,13 +1,16 @@
 import {
+  ARM_BAND_ABS,
   ARM_MIN_MS,
   ARM_MS,
-  BALL_DROP_DELTA,
+  BALL_MAX_MS,
+  BALL_MIN_PACKETS,
   DROP_DELTA_ABS,
   DROP_DELTA_FRAC,
   DROP_GROUP_GAP_MS,
   MIN_TARGET,
   OVERSHOOT_WINDOW_MS,
   PEAK_BAND,
+  PEAK_WINDOW_MS,
   POST_MS,
   PRE_MS,
   RECOVER_PACKETS,
@@ -37,6 +40,8 @@ type BallState = {
   tEnd: number;
   vmin: number;
   vminT: number;
+  /** packets that actually met the dip condition (a 1-packet spike is no shot) */
+  below: number;
 };
 
 /**
@@ -52,11 +57,15 @@ type DropGroup = {
   delta: number;
   tStart: number;
   balls: BallState[];
-  /** highest velocity seen since the last ball recovered (the point a new dip starts from) */
-  reboundPeak: number;
-  reboundT: number;
-  /** consecutive received packets inside the band (RECOVER_PACKETS ends a ball) */
-  inBandRun: number;
+  /** consecutive received packets back ABOVE `target - delta` (RECOVER_PACKETS ends a ball) */
+  aboveRun: number;
+  /**
+   * Samples collected while the group is open. The card is re-emitted every
+   * time a ball closes, which can happen long after the dip, so the chart data
+   * must live with the group instead of being read back from the ring buffer
+   * (that one only keeps SAMPLES_RETENTION_MS).
+   */
+  samples: Sample[];
 };
 
 type PendingEvent = {
@@ -74,6 +83,15 @@ function bandOf(target: number): number {
 /** Drop trigger threshold, same shape as analyze_launch_events.py. */
 function deltaOf(target: number): number {
   return Math.max(DROP_DELTA_ABS, DROP_DELTA_FRAC * target);
+}
+
+/** Median of the buffered readings; one packet is enough, three kill the spikes. */
+function medianOf(values: number[]): number {
+  if (values.length === 0) {
+    return Number.NaN;
+  }
+  const sorted = values.slice().sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)];
 }
 
 /**
@@ -116,6 +134,17 @@ export class EventDetector {
   /** timestamp of the last accepted sample (holes longer than SAMPLE_GAP_MS break a dwell run) */
   private lastSampleT = Number.NaN;
 
+  /** the last few raw readings, used for the causal 3-packet median */
+  private rawRing: number[] = [];
+
+  /**
+   * Highest smoothed reading of the last PEAK_WINDOW_MS. A ball starts DELTA
+   * below this point, so a slow drift of the closed loop is not mistaken for a
+   * shot while a real shot (which drops the wheel within a couple of packets)
+   * still is.
+   */
+  private peakRing: { t: number; v: number }[] = [];
+
   private counter = 0;
 
   constructor(side: FlywheelSide, onEvent: (event: FlywheelEvent) => void) {
@@ -135,6 +164,8 @@ export class EventDetector {
     this.armed = false;
     this.inBandFrom = Number.NaN;
     this.lastSampleT = Number.NaN;
+    this.rawRing = [];
+    this.peakRing = [];
   }
 
   /** Feeds one telemetry sample; samples with missing values are ignored. */
@@ -147,11 +178,12 @@ export class EventDetector {
     // spin-up that never actually settled.
     if (Number.isFinite(this.lastSampleT) && t - this.lastSampleT > SAMPLE_GAP_MS) {
       this.inBandFrom = Number.NaN;
+      this.rawRing = [];
       if (this.spinup) {
         this.spinup.settleFrom = Number.NaN;
       }
       if (this.group) {
-        this.group.inBandRun = 0;
+        this.group.aboveRun = 0;
       }
     }
     this.lastSampleT = t;
@@ -169,6 +201,16 @@ export class EventDetector {
     this.prune(t);
     this.appendToPending(sample);
     this.finishPending(t);
+    this.collectForGroup(sample);
+
+    // Single packets can read far off (the same instant may report 1600 and
+    // 1380), so every decision below uses a causal 3-packet median. The trough
+    // itself is still recorded from the raw value -- the median would hide it.
+    this.rawRing.push(current);
+    if (this.rawRing.length > 3) {
+      this.rawRing.shift();
+    }
+    const smoothed = medianOf(this.rawRing);
 
     if (!this.started) {
       this.started = true;
@@ -186,7 +228,7 @@ export class EventDetector {
       return;
     }
 
-    this.track(t, target, current);
+    this.track(t, target, smoothed, current);
   }
 
   private onTargetChange(t: number, target: number): void {
@@ -210,13 +252,15 @@ export class EventDetector {
     this.segStartT = t;
     this.armed = false;
     this.inBandFrom = Number.NaN;
+    this.peakRing = [];
+    this.rawRing = [];
 
     if (this.spinup === null && target >= MIN_TARGET && target - previous >= STEP_THRESHOLD) {
       this.beginSpinup(t, previous, target);
     }
   }
 
-  private track(t: number, target: number, current: number): void {
+  private track(t: number, target: number, current: number, raw: number): void {
     const band = bandOf(target);
     const delta = deltaOf(target);
     const error = target - current;
@@ -239,17 +283,18 @@ export class EventDetector {
     }
 
     if (this.group !== null) {
-      this.trackDrop(t, current);
+      this.trackDrop(t, current, raw);
       return;
     }
 
     if (target < MIN_TARGET) {
       this.armed = false;
       this.inBandFrom = Number.NaN;
+      this.peakRing = [];
       return;
     }
 
-    if (Math.abs(error) <= 2 * band) {
+    if (Math.abs(error) <= ARM_BAND_ABS) {
       if (!Number.isFinite(this.inBandFrom)) {
         this.inBandFrom = t;
       }
@@ -267,12 +312,50 @@ export class EventDetector {
     if (!this.armed || this.spinup !== null) {
       return;
     }
-    if (error > delta) {
-      this.beginDrop(t, target, current, band, delta);
+    const peak = this.trackPeak(t, current);
+    if (peak !== null && peak.v - current >= delta) {
+      this.beginDrop(t, target, peak.t, current, band, delta);
     }
   }
 
-  private trackDrop(t: number, current: number): void {
+  /** Keeps the samples of the open group for its (possibly much later) chart. */
+  private collectForGroup(sample: Sample): void {
+    const group = this.group;
+    if (group === null) {
+      return;
+    }
+    if (sample.target !== group.target) {
+      return;
+    }
+    // the last ball can have been dropped as a one-packet spike, leaving the
+    // group open with no ball at all
+    const last = group.balls[group.balls.length - 1];
+    const tEnd = last !== undefined && Number.isFinite(last.tEnd) ? last.tEnd : sample.t;
+    if (sample.t > tEnd + POST_MS) {
+      return;
+    }
+    group.samples.push(sample);
+  }
+
+  /** Keeps the highest smoothed reading of the last PEAK_WINDOW_MS. */
+  private trackPeak(t: number, current: number): { t: number; v: number } | null {
+    this.peakRing.push({ t, v: current });
+    while (this.peakRing.length > 0 && this.peakRing[0].t < t - PEAK_WINDOW_MS) {
+      this.peakRing.shift();
+    }
+    if (this.peakRing.length > 200) {
+      this.peakRing.shift();
+    }
+    let best: { t: number; v: number } | null = null;
+    for (const item of this.peakRing) {
+      if (best === null || item.v > best.v) {
+        best = item;
+      }
+    }
+    return best;
+  }
+
+  private trackDrop(t: number, current: number, raw: number): void {
     const group = this.group;
     if (group === null) {
       return;
@@ -281,43 +364,67 @@ export class EventDetector {
     const error = group.target - current;
 
     if (!Number.isFinite(last.tEnd)) {
-      // this ball is still falling / recovering
-      if (current < last.vmin) {
-        last.vmin = current;
+      // this ball is still falling / recovering. The trough comes from the raw
+      // reading: the 3-packet median used for decisions would hide it.
+      if (raw < last.vmin) {
+        last.vmin = raw;
         last.vminT = t;
       }
-      if (Math.abs(error) <= group.band) {
-        group.inBandRun += 1;
-      } else {
-        group.inBandRun = 0;
+      const below = error >= group.delta;
+      if (below) {
+        last.below += 1;
       }
-      if (group.inBandRun >= RECOVER_PACKETS) {
+      // A ball IS the excursion below `target - delta`: it ends when the speed is
+      // back above that line for RECOVER_PACKETS consecutive packets, exactly the
+      // rule the ground truth (analyze_launch_events.py) uses. Ending it on the
+      // band or on a small rebound split one physical dip into two, and the
+      // second half then never reached `delta` again from its own local peak.
+      if (below) {
+        group.aboveRun = 0;
+      } else {
+        group.aboveRun += 1;
+      }
+      const recovered = group.aboveRun >= RECOVER_PACKETS;
+      const timedOut = t - last.tStart > BALL_MAX_MS;
+      if (recovered || timedOut) {
         last.tEnd = t;
-        group.inBandRun = 0;
-        group.reboundPeak = current;
-        group.reboundT = t;
-        // publish at once: the operator wants to see the dip immediately, and
-        // the card is replaced if another ball joins the group
+        group.aboveRun = 0;
+        // the rebound peak is the next ball's reference point
+        this.peakRing = [{ t, v: current }];
+        if (last.below < BALL_MIN_PACKETS) {
+          // a one-packet spike is noise, not a shot
+          group.balls.pop();
+          this.peakRing = [];
+          if (group.balls.length === 0) {
+            // nothing left to chart: forget the group entirely
+            this.group = null;
+          }
+          return;
+        }
+        // publish at once: the operator wants to see the dip immediately, and the
+        // card is replaced if another ball joins the group
         this.emitDrop();
       }
       return;
     }
 
-    // the ball recovered: watch the rebound for the next shot
-    if (current > group.reboundPeak) {
-      group.reboundPeak = current;
-      group.reboundT = t;
-    }
-    if (group.reboundPeak - current >= BALL_DROP_DELTA) {
-      group.balls.push({ tStart: group.reboundT, tEnd: Number.NaN, vmin: current, vminT: t });
-      group.inBandRun = 0;
-      return;
-    }
-    if (t - last.tEnd > DROP_GROUP_GAP_MS) {
-      this.emitDrop();
-      this.group = null;
-      this.armed = false;
-      this.inBandFrom = Number.NaN;
+    // the ball recovered: watch the rebound for the next shot. The group is
+    // kept open on purpose -- a dip that starts within DROP_GROUP_GAP_MS of the
+    // previous ball's recovery still belongs to the same card, and only a dip
+    // that starts later proves the group is over.
+    const peak = this.trackPeak(t, current);
+    if (peak !== null && peak.v - current >= group.delta) {
+      if (peak.t - last.tEnd > DROP_GROUP_GAP_MS) {
+        this.emitDrop();
+        this.group = null;
+        this.armed = false;
+        this.inBandFrom = Number.NaN;
+        this.beginDrop(t, group.target, peak.t, current, group.band, group.delta);
+        return;
+      }
+      group.balls.push({ tStart: peak.t, tEnd: Number.NaN, vmin: current, vminT: t, below: 1 });
+      group.aboveRun = 0;
+      this.peakRing = [];
     }
   }
 
@@ -343,19 +450,30 @@ export class EventDetector {
     this.enqueue(event, PRE_MS, t + SPINUP_POST_MS);
   }
 
-  private beginDrop(t: number, target: number, current: number, band: number, delta: number): void {
+  private beginDrop(t: number, target: number, tStart: number, current: number, band: number, delta: number): void {
     this.counter += 1;
+    // the chart keeps a little lead-in before the dip, taken from the ring
+    const pre: Sample[] = [];
+    for (const sample of this.samples) {
+      if (sample.t < tStart - PRE_MS) {
+        continue;
+      }
+      if (sample.target !== target) {
+        continue;
+      }
+      pre.push(sample);
+    }
     this.group = {
-      id: `${this.side}-drop-${Math.round(t)}-${this.counter}`,
+      id: `${this.side}-drop-${Math.round(tStart)}-${this.counter}`,
       target,
       band,
       delta,
-      tStart: t,
-      balls: [{ tStart: t, tEnd: Number.NaN, vmin: current, vminT: t }],
-      reboundPeak: current,
-      reboundT: t,
-      inBandRun: 0,
+      tStart,
+      balls: [{ tStart, tEnd: Number.NaN, vmin: current, vminT: t, below: 1 }],
+      aboveRun: 0,
+      samples: pre,
     };
+    this.peakRing = [];
   }
 
   /** Builds (or refreshes) the drop event of the open group and hands it over. */
@@ -367,19 +485,7 @@ export class EventDetector {
     const last = group.balls[group.balls.length - 1];
     const tEnd = Number.isFinite(last.tEnd) ? last.tEnd : this.lastSampleT;
     // samples of this segment only: the next target segment must not leak in
-    const samples: Sample[] = [];
-    for (const sample of this.samples) {
-      if (sample.t < group.tStart - PRE_MS) {
-        continue;
-      }
-      if (sample.target !== group.target) {
-        break;
-      }
-      if (sample.t > tEnd + POST_MS) {
-        break;
-      }
-      samples.push(sample);
-    }
+    const samples = group.samples;
     const balls = group.balls.map((ball) => this.buildBall(ball, samples, group.target));
     let vmin = Number.POSITIVE_INFINITY;
     let dutyPeak = Number.NaN;
@@ -574,3 +680,5 @@ export class EventDetector {
     }
   }
 }
+
+

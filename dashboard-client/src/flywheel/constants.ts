@@ -125,6 +125,21 @@ export const RECOVER_PACKETS = 2;
 export const DROP_GROUP_GAP_MS = 2400;
 /** a new dip has to fall at least this much below the rebound peak to be a new ball (tick/s) */
 export const BALL_DROP_DELTA = 100;
+/** a ball that has not climbed back above `target - delta` after this long is force-closed (ms) */
+export const BALL_MAX_MS = 1200;
+/**
+ * A real dip stays below `target - delta` for several packets. A single packet
+ * that jumps down and straight back up is a telemetry spike, not a shot.
+ */
+export const BALL_MIN_PACKETS = 2;
+/**
+ * The dip has to fall DELTA below the highest reading of this recent window. A
+ * slow drift of the closed loop is not a shot; a shot drops the wheel within a
+ * couple of packets.
+ */
+export const PEAK_WINDOW_MS = 600;
+/** absolute tolerance (tick/s) used to call the wheel "at speed" before arming */
+export const ARM_BAND_ABS = 60;
 /** a hole longer than this between two samples makes a dwell run start over (ms) */
 export const SAMPLE_GAP_MS = 400;
 
