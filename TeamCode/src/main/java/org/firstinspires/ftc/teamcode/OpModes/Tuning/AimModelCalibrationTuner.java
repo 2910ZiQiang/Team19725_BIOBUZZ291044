@@ -20,6 +20,8 @@ import org.firstinspires.ftc.teamcode.Processors.VisionLocalizer.MT1Localizer;
 import org.firstinspires.ftc.teamcode.RoadRunner.Drawing;
 import org.firstinspires.ftc.teamcode.utility.ActionRunner;
 import org.firstinspires.ftc.teamcode.utility.AimGeometry;
+import org.firstinspires.ftc.teamcode.utility.Shooter.InertiaEstimator;
+import org.firstinspires.ftc.teamcode.utility.Time;
 import org.firstinspires.ftc.teamcode.utility.Vector2D;
 
 import java.util.ArrayList;
@@ -80,6 +82,11 @@ import java.util.Locale;
  * <p><b>定位可视化</b>：主循环每帧向 Dashboard 的 Field 视图发送一个位姿包，画出当前融合位姿
  * （{@link RobotPosition#getPose2d()} 半径 9 in 的圆 + 朝向箭头），用于核对标定过程中机器人
  * 是否确实停在预期位置；校准期间（A 采样窗口）不绘制。
+ *
+ * <p><b>飞轮惯量在线估计</b>：主循环每帧把两个飞轮的转速/占空比/母线电压/目标转速喂给
+ * {@link InertiaEstimator}（只读，不改控制行为），在 {@code turret.setTelemetry()} 之后
+ * 输出 {@code --- Flywheel inertia (online) ---} 段。打点过程中每次发射后的「掉速 → 满占空比
+ * 回升」自动成为辨识样本，<b>不需要额外做阶跃实验</b>。判读方式见 {@link #emitInertia()}。
  */
 @Config
 @TeleOp(name = "AimModelCalibration", group = "Tuning")
@@ -158,6 +165,22 @@ public class AimModelCalibrationTuner extends LinearOpMode {
     private Chassis chassis;
     private Sweeper sweeper;
     private Turret turret;
+
+    /**
+     * 飞轮惯量在线估计（大球、小球各一个）。
+     *
+     * <p>打点过程中每一次「扳机释放 → 飞轮被球拖住 → 占空比顶到 1.0 加速回升」，
+     * 本身就是一次免费的大信号阶跃实验，够估计器反算惯量。这里只是把
+     * {@code Shooter} 本来就在用的四个量喂进去，不额外占用传感器、不加采样，
+     * 也不改变任何控制行为（估计器只读不写）。
+     *
+     * <p>原理与实测精度见 {@code doc/自适应PI可行性_在线惯量辨识_2026-12-04.md}。
+     */
+    private final InertiaEstimator inertiaBig = new InertiaEstimator();
+    private final InertiaEstimator inertiaSmall = new InertiaEstimator();
+
+    /** 喂给估计器的时间戳基准（第一个有效帧的时刻），避免 {@code Time.seconds()} 数值过大 */
+    private double estT0 = Double.NaN;
 
     // ==================== 运行时状态 ====================
 
@@ -286,6 +309,20 @@ public class AimModelCalibrationTuner extends LinearOpMode {
             turret.update(turretYaw, clamp01(pitchBig), clamp01(pitchSmall),
                     speedBig, speedSmall, triggerBig, triggerSmall);
 
+            // ---- 飞轮惯量在线估计：喂控制器本来就在用的四个量，只读不写 ----
+            // Turret.update 刚刚推进过两个 Shooter，此刻读到的转速/占空比是同一帧的。
+            double now = Time.seconds();
+            if (Double.isNaN(estT0)) {
+                estT0 = now;
+            }
+            double estT = now - estT0;
+            inertiaBig.update(estT, turret.shooterBig.getVelocity(), turret.shooterBig.getPower(),
+                    turret.shooterBig.getBusVoltage(), turret.shooterBig.getCalculator().isSettled(),
+                    turret.shooterBig.getTargetSpeed());
+            inertiaSmall.update(estT, turret.shooterSmall.getVelocity(), turret.shooterSmall.getPower(),
+                    turret.shooterSmall.getBusVoltage(), turret.shooterSmall.getCalculator().isSettled(),
+                    turret.shooterSmall.getTargetSpeed());
+
             // ---- 送球联动：扳机释放 → 强制供球，其余时间由 GP1 LB/RB 控制（与 FullTest 一致）----
             if (triggerBig) {
                 sweeper.setGiveBall();
@@ -336,6 +373,7 @@ public class AimModelCalibrationTuner extends LinearOpMode {
             emitStatus(pose);
             emitAllShots();
             turret.setTelemetry();
+            emitInertia();
             telemetry.update();
 
             // ---- 定位可视化：Dashboard → Field 视图叠加当前融合位姿（含朝向箭头）----
@@ -592,6 +630,35 @@ public class AimModelCalibrationTuner extends LinearOpMode {
         telemetry.addData(tag + " speed current (tick/s)", "%.0f", shooter.getVelocity());
         telemetry.addData(tag + " pitchPos", "%.3f", shooter.getTargetPitch());
         telemetry.addData(tag + " range", "%.1f", rangeToGoal(big, pose, goal));
+    }
+
+    /**
+     * 输出飞轮惯量在线估计（大球 / 小球各一行 + 一行趋势提示）。
+     *
+     * <p>数据来源只有四个量：编码器转速 {@code getVelocity()}、占空比 {@code getPower()}、
+     * 母线电压 {@code getBusVoltage()}、目标转速 {@code getTargetSpeed()}。打点过程中
+     * 每次发射后的「掉速 → 满占空比回升」自动成为辨识样本，不需要额外做阶跃实验。
+     *
+     * <p>判读：{@code J/Jref} 是与标定基准（{@code InertiaEstimator.gRef}）的比值，
+     * 换飞轮后它应当按质量/半径的变化而变；{@code tau_p} 是同一份数据算出的对象时间常数，
+     * 它与惯量严格成正比，可用来交叉验证。{@code n} 是累计成功求解次数，{@code cf} 是置信度。
+     * 无解时显示 {@code lastReject} 的原因，便于判断是「还没打够」还是「数据不合规」。
+     */
+    private void emitInertia() {
+        telemetry.addLine("--- Flywheel inertia (online) ---");
+        emitInertiaLine("big", inertiaBig);
+        emitInertiaLine("small", inertiaSmall);
+    }
+
+    private void emitInertiaLine(String tag, InertiaEstimator est) {
+        if (est.hasResult) {
+            telemetry.addData(tag + " J/Jref / tau_p(s)", "%.3f / %.3f", est.jRel, est.tauP);
+            telemetry.addData(tag + " J abs (kgm2) / n", "%.3e / %d", est.jAbs, est.okCount);
+            telemetry.addData(tag + " G / a1 / Kd", "%.1f / %.3f / %.0f", est.gainG, est.a1, est.kd);
+            telemetry.addData(tag + " R2 / conf", "%.4f / %.2f", est.r2, est.confidence);
+        } else {
+            telemetry.addData(tag + " J/Jref", "n/a (%s)", est.lastReject);
+        }
     }
 
     /**

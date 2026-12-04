@@ -10,6 +10,8 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 import org.firstinspires.ftc.teamcode.Controllers.Shooter.PrototypeShooter.PrototypeShooter;
 import org.firstinspires.ftc.teamcode.utility.Shooter.FlywheelCalculator;
 import org.firstinspires.ftc.teamcode.utility.Shooter.FlywheelParams;
+import org.firstinspires.ftc.teamcode.utility.Shooter.InertiaEstimator;
+import org.firstinspires.ftc.teamcode.utility.Time;
 
 import java.util.Locale;
 
@@ -80,6 +82,23 @@ public class FlywheelRun extends LinearOpMode {
     public static String motorName = "shooter";
 
     private PrototypeShooter shooter;
+
+    /**
+     * 惯量在线估计器：<b>发射过程中同步反算飞轮惯量</b>。
+     *
+     * <p>它只看 {@code (t, velocity, duty, voltage, target)}——都是控制器本来就在用的量，
+     * 不需要额外传感器，也不需要中断比赛流程。每次打枪后占空比顶到 1.0 的那一段
+     * 就是一次免费的大信号阶跃实验；再配上两个不同目标转速的稳态点，就能解出
+     * {@code dω/dt = G·V·u − a1·ω − γ} 里的 G 与 a1，进而得到 J。
+     *
+     * <p>记录进 Dashboard 的键：{@code inertiaJ}（相对 big_2012 的倍数）、
+     * {@code inertiaTauP}（对象时间常数 s）、{@code inertiaConf}（置信度 0~1）、
+     * {@code inertiaN}（已完成解次数）。整场打下来这几个数应当收敛到一个平台。
+     */
+    private final InertiaEstimator estimator = new InertiaEstimator();
+
+    /** 估计器的时间基准（单调时钟秒） */
+    private double estT0 = Double.NaN;
 
     /** 本次运行实际使用的那套参数（"BIG" / "SMALL"），供 Dashboard 自动选飞轮栏 */
     private String sideName = "BIG";
@@ -153,6 +172,14 @@ public class FlywheelRun extends LinearOpMode {
             lastDir = dir;
 
             shooter.update();
+
+            // ---- 惯量在线估计：喂的是控制器本来就在用的四个量，不额外占用传感器 ----
+            double now = Time.seconds();
+            if (Double.isNaN(estT0)) {
+                estT0 = now;
+            }
+            estimator.update(now - estT0, shooter.getVelocity(), shooter.getDuty(),
+                    shooter.getBusVoltage(), shooter.isSettled(), shooter.getTargetVelocity());
             if (dashboardLog) {
                 if (logTimer.milliseconds() >= logPeriodMs) {
                     logTimer.reset();
@@ -195,6 +222,11 @@ public class FlywheelRun extends LinearOpMode {
         telemetry.addData("vbus_for_s", calc.getBusVoltageForScale());
         telemetry.addData("iactive", calc.isIntegralActive() ? 1 : 0);
         telemetry.addData("settled", calc.isSettled() ? 1 : 0);
+        // 在线惯量辨识（发射过程中同步反算；无解时保持上一次的值）
+        telemetry.addData("inertiaJ", estimator.jRel);
+        telemetry.addData("inertiaTauP", estimator.tauP);
+        telemetry.addData("inertiaConf", estimator.confidence);
+        telemetry.addData("inertiaN", estimator.okCount);
     }
 
     private static int clampVelocity(int velocity) {
