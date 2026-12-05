@@ -286,9 +286,14 @@ public class HypParams {
     /**
      * 不可发射区（凸多边形，场坐标系，用于炮台自动瞄准的预载判定）。
      * <p>{@code null} 表示不启用——任何位置都视为可发射；判定点为底盘中心。
-     * <p>位于该区域内时预载转速为 0、仰角取 {@code pitchMin}。todo: 实机标定后填入顶点
+     * <p>当前为长方形：x ∈ [-24, 24]、y ∈ [-72, 72]（顶点 (24,72) 到 (-24,-72)）。
+     * <p>位于该区域内时预载转速固定为 {@code Turret.noShootPreSpeed}、仰角取 {@code pitchMin}。
      */
-    public static ConvexPolygon NoShootArea = null;
+    public static ConvexPolygon NoShootArea = new ConvexPolygon(
+            new Vector2D(24, 72),
+            new Vector2D(24, -72),
+            new Vector2D(-24, -72),
+            new Vector2D(-24, 72));
 
     // ==================== HIVE 单地图解算超参 ====================
     // 单位约定：长度一律英寸（与场地坐标系一致），角度一律度（变量名带 Deg 后缀），
