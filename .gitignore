@@ -133,3 +133,21 @@ __pycache__/
 !/doc/飞轮控制系统演化工程笔记.docx
 !/doc/飞轮控制系统演化工程笔记.pdf
 
+# 2026-12-05：飞轮掉速判据集、校验工具与派生文档仅保留本地，不入库
+/_flywheel/
+/_dbg*.py
+/_recon*.py
+/tools/_*.py
+/tools/tuning/burst_*.py
+/tools/tuning/diag/
+/tools/tuning/plot_precision_note.py
+/tools/tuning/probe_burst.py
+/tools/tuning/real_drop_profile.py
+/tools/tuning/real_overshoot.py
+/doc/figs_precision/
+/doc/更精准的控制.docx
+/doc/更精准的控制.pdf
+/doc/更精准的控制_一页版.docx
+/doc/更精准的控制_一页版.pdf
+/doc/飞轮控制_一页总览.docx
+/doc/飞轮控制_一页总览.pdf
