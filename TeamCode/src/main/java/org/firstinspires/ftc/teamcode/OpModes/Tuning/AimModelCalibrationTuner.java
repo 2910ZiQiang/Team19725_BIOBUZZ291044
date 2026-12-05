@@ -638,6 +638,11 @@ public class AimModelCalibrationTuner extends LinearOpMode {
             telemetry.addData(tag + " J abs (kgm2) / n", "%.3e / %d", est.jAbs, est.okCount);
             telemetry.addData(tag + " G / a1 / Kd", "%.1f / %.3f / %.0f", est.gainG, est.a1, est.kd);
             telemetry.addData(tag + " R2 / conf", "%.4f / %.2f", est.r2, est.confidence);
+            // route：coastPair(有滑行段，对预热漂移免疫) / physics(单段退化时的 β 约束解) /
+            // segStat(两点比值+分段统计)。β 是反推的机械阻尼，正常 0.09~0.21。
+            telemetry.addData(tag + " route / beta", "%s / %.3f",
+                    est.fromCoastPair ? "coastPair" : (est.fromPhysics ? "physics" : "segStat"),
+                    est.betaOut);
         } else {
             telemetry.addData(tag + " J/Jref", "n/a (%s)", est.lastReject);
         }

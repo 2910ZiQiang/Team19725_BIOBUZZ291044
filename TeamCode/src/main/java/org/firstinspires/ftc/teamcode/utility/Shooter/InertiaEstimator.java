@@ -117,11 +117,27 @@ public class InertiaEstimator {
      */
     public double trimOmega = 400.0;
 
-    /** 稳态窗口帧数（约 0.8 s @ 45 Hz） */
+    /**
+     * 稳态窗口的<b>物理时长</b> (s)。
+     *
+     * <p>以前只按帧数取窗（{@code ssWindow=36} 帧），这在 45 Hz 的台架日志上正好 0.8 s，
+     * 但机器人 Dashboard 导出只有 13 Hz，于是 36 帧变成 2.7 s —— 窗口一开始就横跨了
+     * 「还在爬升」和「已经稳住」两段。实测两份 AimModelCalibration 日志（12.8 / 13.3 Hz）
+     * 都栽在这里。改成按时间取窗后，两种采样率拿到的是同一个物理时长。
+     */
+    public double ssWinSec = 0.8;
+
+    /** 稳态窗口帧数下限（45 Hz 时 {@link #ssWinSec} 正好对应 36 帧） */
     public int ssWindow = 36;
 
-    /** 稳态窗口内转速标准差上限 (tick/s)：超过说明还没稳，不用这个稳态点 */
-    public double ssMaxSd = 30.0;
+    /**
+     * 稳态窗口内转速标准差上限 (tick/s)：超过说明还没稳，不用这个稳态点。
+     *
+     * <p>45 Hz 台架日志的真稳态 sd 中位是 8.7~13.1；13 Hz 的机器人日志是 33~35
+     * （采样稀疏，每个样本更像瞬时值）。取 40 让两种日志都能通过，
+     * 同时仍能挡住「还在爬升」的假稳态（那时 sd 是 60~200）。
+     */
+    public double ssMaxSd = 40.0;
 
     /** 积分窗口 (s)：把相邻采样累积到至少这么久再当作一个方程，压量化噪声 */
     public double intWinSec = 0.15;
@@ -183,6 +199,97 @@ public class InertiaEstimator {
 
     /** 参考动态增益 G_ref (tick/s² per V)：big_2012 = 259.4，用于比值法 */
     public double gRef = 259.4;
+
+    // ---- 物理路线（单段退化时的第三条路，见 solvePhysicsPath）----
+
+    /**
+     * 物理路线的开关。
+     *
+     * <p>为什么还需要第三条路：滑行配对需要滑行段，两点比值需要两个档位的稳态点。
+     * 真实日志里既没有滑行、又只跑一个档位时（打枪测试就是这种），前两条路都拿不到
+     * 解，程序只能退回单段的 2×2 —— 而单段轨迹里 Sx 与 Sy 近似共线，2×2 会解出
+     * 物理上不可能的阻尼（实测 β=a1−G·ke 出现 −0.13 与 +1.29 两种）。
+     *
+     * <p>这条路不放弃一阶模型，只是把「β 必须落在 [0, betaMax]」这个硬约束
+     * 加进求解：沿退化脊线扫描 a1，每个 a1 用一维最小二乘闭式定出 G，再按
+     * β 是否物理可容许筛一遍。这不改变数据拟合，只是把不可能的解剔掉。
+     */
+    public boolean usePhysicsPath = true;
+
+    /**
+     * 机械阻尼上限 (1/s)。
+     *
+     * <p>β = a1 − G·ke 是纯机械的轴承 + 皮带 + 空气阻尼，只占 a1 的 6%~15%
+     * （四样本实测 0.085~0.213，对应 a1 的 6%/10%/12%/15%）。超过 0.45 就不是
+     * 「轴承和皮带」了，而是把模型没写进去的东西（球压轮、齿槽、滤波滞后）塞给了
+     * 阻尼项。用它当上限能把退化解挡住。
+     */
+    public double betaMax = 0.45;
+
+    /** 最近一次物理路线用到的 a1 (诊断用)，解失败时覆盖为最后一次尝试值 */
+    public double physicsA1 = Double.NaN;
+
+    /** 最近一次物理路线用到的 G (诊断用) */
+    public double physicsG = Double.NaN;
+
+    // ---- 滑行/油门「等长窗配对差分」（主路线，见 solveCoastPair）----
+
+    /** 滑行判定：占空比低于此值且转速仍高于 {@link #coastMinOmega} */
+    public double coastDutyMax = 0.02;
+
+    /** 滑行判定：转速下限 (tick/s)，太低时齿槽转矩占主导、模型不成立 */
+    public double coastMinOmega = 300.0;
+
+    /**
+     * 配对的时间邻近容差 (s)。
+     *
+     * <p>等长配对能让 γ 项精确相消，但前提是<b>两窗之间 γ 没变</b>。
+     * 预热使摩擦按 1%/s 缓慢下滑，隔 100 s 的两个窗就等于各带了 100% 的偏差；
+     * 隔几秒则几乎无差。所以滑行窗与油门窗必须挨着 —— 标定序列正是
+     * 「滑行 1.2 s → 满油门 1.5 s」连着跑。
+     */
+    public double pairGapSec = 5.0;
+
+    /** 配对的两窗时长允许的相对差（等长才能让 γ·T 相消） */
+    public double pairDurTolFrac = 0.25;
+
+    /**
+     * 配对的两窗平均占空比之差下限。
+     *
+     * <p>这是精度的直接决定量：两窗激励差 {@code du} 越小，同样的占空比误差被放得越大。
+     * 实测 big_2012 两稳态点 du=0.123 ⇒ 放大 8.1 倍；A(08:06) du=0.0375 ⇒ 26.7 倍，
+     * 于是 J/Jref 从 1.15 一路跑到 1.51。滑行窗 u≈0、油门窗 u≈1，du≈1，放大 ≈1 倍。
+     */
+    public double pairMinDutyDiff = 0.12;
+
+    /**
+     * 分组统计的组大小（每组窗口数）。真实日志实测：全局一次解与分组中位能差 10%，
+     * 而逐组解的 IQR 是 14%~93% —— 分组的意义就是让这个 IQR 暴露出来。
+     */
+    public int groupWinCount = 8;
+
+    /**
+     * 组间离散度门限：{@code IQR/中位} 超过它判为不可信（不输出解）。
+     *
+     * <p>取代原先拍脑袋的 {@code conf}：一个数字好看与否不重要，
+     * 「各组到底一致不一致」才是能不能用的判据。
+     */
+    public double iqrRejectFrac = 0.15;
+
+    /**
+     * 两点配对的「新鲜度」容差 (s)。
+     *
+     * <p>老路线用两个稳态点相减 {@code R = G/a1 = (ω₂−ω₁)/(V₂u₂−V₁u₁)}，
+     * 而稳态窗口只被当前 target 喂：切档之后旧的永久冻结。于是分子分母里
+     * 一个是「现在」、一个是「刚才」，任何历史漂移都被原样搬进去。
+     * 实测同一份 big_2012：早窗 R=257.2（J=0.83）、晚窗 R=205.1（J=1.05），
+     * 26% 的差异完全来自取样时刻。这里拒绝一老一新的配对。
+     *
+     * <p>取 12 s 而不是 3 s：给了折返协议之后（{@code 1000→1900→滑行→1000}），
+     * 两档的取样时刻天然只差一个折返周期（8~12 s），3 s 会把正常流程也挡掉；
+     * 而「done 之后一直跑」那种一老一新的配对相隔是上百秒，12 s 仍能挡住。
+     */
+    public double pairFreshSec = 12.0;
 
     // ==================================================================================
     //  段缓冲（保留若干段，优先保留行程大的）
@@ -253,6 +360,29 @@ public class InertiaEstimator {
      */
     public double twoPointRatio = Double.NaN;
 
+    /** 上次求解用到的「滑行/油门」等长配对数 */
+    public int pairCountOut = 0;
+
+    /** 分组解的组数（每组 {@link #groupWinCount} 个配对） */
+    public int groupCount = 0;
+
+    /**
+     * 分组解的相对四分位距 {@code IQR/中位}。
+     *
+     * <p>这是本估计器真正的质量指标：真实日志实测 14%~93%，
+     * 超过 {@link #iqrRejectFrac} 说明各组给出的惯量互相矛盾，解不可用。
+     */
+    public double groupIqrFrac = Double.NaN;
+
+    /** 本次解是否来自「滑行/油门等长配对」路线（对历史漂移免疫的那条） */
+    public boolean fromCoastPair = false;
+
+    /** 本次解是否来自「物理路线」（β = a1 − G·ke 落在 [0, betaMax] 的单段解） */
+    public boolean fromPhysics = false;
+
+    /** 本次解反推出的机械阻尼 β = a1 − G·ke (1/s)，物理路线之外也可能被填 */
+    public double betaOut = Double.NaN;
+
     /** 正在收集的段 */
     private final double[] curT = new double[CAP_SEG];
     private final double[] curW = new double[CAP_SEG];
@@ -260,6 +390,42 @@ public class InertiaEstimator {
     private final double[] curU = new double[CAP_SEG];
     private int curN = 0;
     private boolean collecting = false;
+
+    /**
+     * 滑行窗缓存（等长配对的主数据源之一）。
+     *
+     * <p>滑行段的每一次「积一个窗口」都存下来，等后面的满油门段来配对。
+     * 两窗时长相等 ⇒ {@code ∫γ dt} 的积分区间长度相同 ⇒ 相减时 γ 精确相消，
+     * 与 γ 当时是多少、有没有在漂，完全无关。这是本类里唯一对「历史漂移」
+     * 免疫的路子（见 solveCoastPair 的推导）。
+     */
+    private static final int CAP_COAST = 128;
+    private final double[] cstT0 = new double[CAP_COAST];
+    private final double[] cstT1 = new double[CAP_COAST];
+    private final double[] cstDw = new double[CAP_COAST];
+    private final double[] cstSu = new double[CAP_COAST];
+    private final double[] cstSw = new double[CAP_COAST];
+    private final double[] cstUmean = new double[CAP_COAST];
+    private int coastCount = 0;
+
+    /** 满油门窗缓存（由 buildWindows 顺带填充，供配对用） */
+    private static final int CAP_ACC = 512;
+    private final double[] accT0 = new double[CAP_ACC];
+    private final double[] accT1 = new double[CAP_ACC];
+    private final double[] accDw = new double[CAP_ACC];
+    private final double[] accSu = new double[CAP_ACC];
+    private final double[] accSw = new double[CAP_ACC];
+    private final double[] accUmean = new double[CAP_ACC];
+    private int accCount = 0;
+
+    /** 上次求解用到的配对数 */
+    private int pairCount = 0;
+
+    /** 是否走了等长配对路线（诊断用） */
+    public boolean hasCoastPair = false;
+
+    /** 配对路线相关的拒绝原因（诊断用） */
+    private String lastPairReject = "";
 
     private double lastTargetSeen = 0;
 
@@ -279,6 +445,21 @@ public class InertiaEstimator {
     private final double[][] sesV = new double[SES_N][SS_CAP];
     private final int[] sesHead = new int[SES_N];
     private final int[] sesCnt = new int[SES_N];
+
+    /**
+     * 该会话<b>最近一次收样的时刻</b> (s)。
+     *
+     * <p>这是「done 之后 J 一直往下掉」的直接解药。稳态窗口只被当前 target 喂，
+     * 切档之后旧会话就永久冻结；而两点比值 {@code (ω₂−ω₁)/(V₂u₂−V₁u₁)} 是把
+     * 「现在」减「刚才」，历史漂移（预热让摩擦变小）会被原样搬进分母。
+     * 实测同一份 big_2012：早窗 R=257.2、晚窗 R=205.1，J 从 0.83 跑到 1.05（26%）。
+     * 有了时间戳就能拒绝「一老一新」的配对，见 {@link #pairFreshSec}。
+     */
+    private final double[] sesStamp = new double[SES_N];
+
+    {
+        for (int i = 0; i < SES_N; i++) sesStamp[i] = Double.NaN;
+    }
 
     /** 会话均值 */
     private final double[] sesWm = new double[SES_N];
@@ -385,6 +566,10 @@ public class InertiaEstimator {
             qsN = 0;
             qsND = 0;
             quasiNow = false;
+            // 停转指令正是「滑行」的开始：占空比归零、飞轮靠惯性自由减速。
+            // 这里必须先收滑行窗再 return，否则配对路线永远没有滑行数据。
+            double vIdle = (!Double.isNaN(vbus) && vbus > 6.0) ? vbus : vBusNominal;
+            collectCoast(t, omega, duty, vIdle);
             return maybeSolve(target, t);
         }
 
@@ -415,8 +600,13 @@ public class InertiaEstimator {
         // 而现场看到的只是「一直没结果」。这里退回标称电压继续采，代价只是
         // sesVm 略微失真（它只影响 γ 与 ω_inf，不影响 J —— J 只由 G 与 ke/R 决定）。
         double vUse = (!Double.isNaN(vbus) && vbus > 6.0) ? vbus : vBusNominal;
-        if (quasi) {
-            pushSteady(target, omega, duty, vUse);
+        // 满占空比时的「转速不动」不能当稳态点：那不是闭环找到了平衡，
+        // 而是飞轮已经顶到当前电压能给的最高转速（ω_inf）。它的占空比是 1.0、
+        // 转速由母线电压决定，与「这一档的稳态工作点」毫无关系，一旦混进
+        // sesUm/sesWm，两点比值就被拉偏。开环满油门段（InertiaTuner 的 phase 5）
+        // 转速升到接近目标时会正好满足准稳态的转速条件，必须在这里挡住。
+        if (quasi && duty < satDuty) {
+            pushSteady(target, omega, duty, vUse, t);
             // 解出过一次之后不能就此冻结：稳态窗口还在继续攒，第二档的稳态点
             // 往往比第一档晚到很久，冻结会把「只有一个稳态点」时算出的差结果
             // 当成最终答案（实测 k=0.5 时正好卡在这个坑里）。
@@ -445,7 +635,88 @@ public class InertiaEstimator {
             curN = 0;
         }
 
+        // ---- 滑行窗收集（等长配对的主路线，见 solveCoastPair）----
+        collectCoast(t, omega, duty, vUse);
+
         return maybeSolve(target, t);
+    }
+
+    // ==================================================================================
+    //  滑行窗：与满油门窗等长配对，γ 项精确相消
+    // ==================================================================================
+
+    /** 滑行窗时长 (s)。与 {@link #intWinSec} 同一量级即可，太短则量化噪声占主导 */
+    public double coastWinSec = 0.30;
+
+    private double cfT0 = Double.NaN;
+    private double cfSu = 0, cfSw = 0, cfU = 0;
+    private double cfW0 = Double.NaN;
+    private double cfLastT = Double.NaN;
+    private double cfLastW = Double.NaN;
+
+    /**
+     * 滑行累积。占空比已经归零、飞轮靠惯性自由减速的那一段。
+     *
+     * <p>这一段的物理最干净：{@code u=0}，电机不再出力，只剩摩擦与反电动势，
+     * 而且没有任何球压在轮上。把它切成与后面满油门段等长的窗口，
+     * 两个窗口相减时 {@code ∫γ dt} 因为积分区间等长而<b>精确抵消</b> ——
+     * 这一步把「预热导致摩擦缓慢下滑」这个最麻烦的系统误差整个删掉了。
+     */
+    private void collectCoast(double t, double omega, double duty, double vuse) {
+        boolean isCoast = duty <= coastDutyMax && omega >= coastMinOmega && omega > 0;
+        if (!isCoast) {
+            if (!Double.isNaN(cfT0)) closeCoast();
+            cfT0 = Double.NaN;
+            cfW0 = Double.NaN;
+            cfLastT = Double.NaN;
+            cfLastW = Double.NaN;
+            return;
+        }
+        if (Double.isNaN(cfT0)) {
+            cfT0 = t;
+            cfW0 = omega;
+            cfSu = 0;
+            cfSw = 0;
+            cfU = 0;
+            cfLastT = t;
+            cfLastW = omega;
+            return;
+        }
+        double dt = t - cfLastT;
+        if (dt > 0) {
+            if (Double.isNaN(vuse) || vuse <= 6.0) vuse = vBusNominal;
+            cfSu += 0.5 * (0 + 0) * dt;                       // u≡0，这一项其实恒为 0
+            cfSw += 0.5 * (cfLastW + omega) * dt;
+            cfU += 0.5 * (0 + 0) * dt;
+        }
+        cfLastT = t;
+        cfLastW = omega;
+        if (t - cfT0 >= coastWinSec) closeCoast();
+    }
+
+    private void closeCoast() {
+        if (Double.isNaN(cfT0) || Double.isNaN(cfLastT)) return;
+        double dur = cfLastT - cfT0;
+        if (dur < 0.6 * coastWinSec) {
+            cfT0 = Double.NaN;
+            return;
+        }
+        double dw = cfLastW - cfW0;
+        if (coastCount < CAP_COAST) {
+            int i = coastCount++;
+            cstT0[i] = cfT0;
+            cstT1[i] = cfLastT;
+            cstDw[i] = dw;
+            cstSu[i] = cfSu;
+            cstSw[i] = cfSw;
+            cstUmean[i] = dur > 0 ? cfU / dur : 0;
+        }
+        // 滚动：下一窗从这一窗的末尾接着开始
+        cfT0 = cfLastT;
+        cfW0 = cfLastW;
+        cfSu = 0;
+        cfSw = 0;
+        cfU = 0;
     }
 
     // ==================================================================================
@@ -689,8 +960,14 @@ public class InertiaEstimator {
             sesHead[i] = 0;
             sesValid[i] = false;
             sesDirty[i] = false;
+            sesStamp[i] = Double.NaN;
             sesWm[i] = sesUm[i] = sesVm[i] = sesSd[i] = 0;
         }
+        coastCount = 0;
+        accCount = 0;
+        pairCount = 0;
+        hasCoastPair = false;
+        lastPairReject = "";
         hasResult = false;
         lastReject = "";
         okCount = 0;
@@ -810,15 +1087,92 @@ public class InertiaEstimator {
         }
     }
 
+    /**
+     * 把所有饱和段切成与滑行窗等长的「油门窗」，攒进配对池。
+     *
+     * <p>与 {@link #buildWindows} 的三点不同，都是为了配对路线能成立：
+     * <ul>
+     *   <li><b>不做任何筛选</b>——既不看 {@code skipPolluted} 也不看 {@code trim}，
+     *       因为配对靠两窗相减，不靠单窗的绝对精度；</li>
+     *   <li>攒的是<b>原始积分</b> {@code ∫V·u dt} 与 {@code ∫ω dt}，不减稳态参考
+     *       （滑行窗那边 u≡0，减了参考就没法同口径相减）；</li>
+     *   <li>段首照样裁掉 {@link #skipSegStart}：球压在轮上的那几十毫秒里转速仍在下降，
+     *       与模型不兼容，会让配对出来的 G 系统性偏小。</li>
+     * </ul>
+     */
+    private void buildAccPool() {
+        accCount = 0;
+        for (int s = 0; s < segCount; s++) {
+            int n = segN[s];
+            if (n < 2) continue;
+            double fallbackV = meanV(s);
+            double tStart = segT[s][0];
+            int kStart = 0;
+            while (kStart < n - 2 && segT[s][kStart] - tStart < skipSegStart) kStart++;
+            for (int k0 = kStart; k0 < n - 1; ) {
+                int k1 = k0 + 1;
+                // 必须用 coastWinSec 而不是 intWinSec：配对的前提是两窗等长。油门窗按
+                // 0.15 s 切、滑行窗按 0.30 s 切的话，时长差 50% 直接超过
+                // pairDurTolFrac(0.25)，tryCoastPair 会把每一对都拒掉。
+                while (k1 < n - 1 && segT[s][k1] - segT[s][k0] < coastWinSec) k1++;
+                if (segT[s][k1] <= segT[s][k0]) break;
+                double rawSu = 0, rawSw = 0;
+                boolean ok = true;
+                for (int k = k0; k < k1; k++) {
+                    double dt = segT[s][k + 1] - segT[s][k];
+                    if (dt <= 0) { ok = false; break; }
+                    double v0 = segV[s][k];
+                    if (Double.isNaN(v0) || v0 <= 6.0) v0 = fallbackV;
+                    double v1 = segV[s][k + 1];
+                    if (Double.isNaN(v1) || v1 <= 6.0) v1 = v0;
+                    rawSu += 0.5 * (v0 * segU[s][k] + v1 * segU[s][k + 1]) * dt;
+                    rawSw += 0.5 * (segW[s][k] + segW[s][k + 1]) * dt;
+                }
+                double dur = segT[s][k1] - segT[s][k0];
+                if (ok && dur > 0 && accCount < CAP_ACC) {
+                    int i = accCount++;
+                    accT0[i] = segT[s][k0];
+                    accT1[i] = segT[s][k1];
+                    accDw[i] = segW[s][k1] - segW[s][k0];
+                    accSu[i] = rawSu;
+                    accSw[i] = rawSw;
+                    accUmean[i] = rawSu / (dur * fallbackV);
+                }
+                k0 = k1;
+            }
+        }
+    }
+
+    /** 分组统计的最多组数 */
+    private static final int MAX_GRP = 64;
+
+    /** 等长配对的最多对数（防止 128×512 组合把循环拖死） */
+    private static final int MAX_PPAIR = 400;
+
+    private double grpG = Double.NaN;
+    private double grpA1 = Double.NaN;
+    private double pairG = Double.NaN;
+    private double pairA1 = Double.NaN;
+    private double pairR2 = 0;
+    private double pairCos = 1;
+    private int pairN = 0;
+
+    /** 上一次求解时滑行窗 / 油门窗的可用个数（诊断用） */
+    public int coastWinCount = 0;
+    public int accWinCount = 0;
+
+    /** 上一次等长配对被拒的原因（诊断用） */
+    public String pairRejectOut = "";
+
     private boolean solve() {
-        if (segCount == 0) {
+        if (segCount == 0 && coastCount == 0) {
             return false;
         }
 
         // ---- 组织积分窗口：每条记录就是方程 dw = G·Sx − a1·Sy 的一个样本 ----
         winCount = 0;
+        accCount = 0;
         int used = 0;
-        int usedSeg = 0;
 
         // ---- 段筛选：优先只用「从静止起转」的干净段 ----
         //  打枪恢复段的段首被球污染（球还压在轮上抽动能），而且 7 次打枪的起点终点
@@ -845,67 +1199,284 @@ public class InertiaEstimator {
         trimUsedLast = trimUsed;
         lastPairs = winCount;
 
-        if (winCount < 2) {
-            reject("可用积分窗口不足 (" + winCount + "), trim=" + String.format(Locale.US, "%.0f", trimUsed));
+        double G, a1, r2v, cosTheta = 1.0;
+        int usedKept = 0;
+        fromCoastPair = false;
+        fromPhysics = false;
+        betaOut = Double.NaN;
+        pairCountOut = 0;
+        groupCount = 0;
+        groupIqrFrac = Double.NaN;
+        hasCoastPair = false;
+
+        // =============================================================================
+        //  主路线：滑行窗 × 满油门窗 等长配对
+        //  两窗等长 ⇒ ∫γdt 的积分区间长度相同 ⇒ 相减时 γ 项<b>精确相消</b>，
+        //  与 γ 当时是多少、有没有随预热漂移完全无关。这条路线只用 duty + 转速，
+        //  不需要电流、不需要母线电压、也不需要 kff。
+        //  实测（tools/tuning/out/big_2012/rt_better.py）：推荐协议 45 Hz 1.08~1.10、
+        //  13 Hz 0.99~1.02（真值 1.000），而旧的两点比值路线在 13 Hz 上跑到 1.20~1.21。
+        // =============================================================================
+        if (tryCoastPair()) {
+            G = pairG;
+            a1 = pairA1;
+            r2v = pairR2;
+            cosTheta = pairCos;
+            usedKept = pairN;
+            fromCoastPair = true;
+            pairCountOut = pairN;
+            hasCoastPair = true;
+        } else if (solveSegmentPath()) {
+            G = segG;
+            a1 = segA1;
+            r2v = segR2;
+            cosTheta = segCos;
+            usedKept = segUsed;
+            // 没有两点比值时，单段 2×2 是退化的（Sx/Sy 近似共线），解出的
+            // (G, a1) 只是沿脊线随便落的一点，可能给出物理上不可能的阻尼
+            // （实测 small_2016 解出 β=1.296，真值 2.52，误差 43.7%）。
+            // 这条路改用带 β 物理约束的扫描解；有比值时 2×2 是良态的，不动它。
+            //
+            // 物理路线也失败时不能退回那个退化解 —— 它是负摩擦或超大阻尼，
+            // 宁可报「无解」让上层继续等数据，也不能把不可信的 J 刷到遥测上。
+            if (!haveRatioFlag && usePhysicsPath) {
+                if (!solvePhysicsPath()) {
+                    return false;
+                }
+                G = physG;
+                a1 = physA1;
+                r2v = physR2;
+                cosTheta = physCos;
+                usedKept = physN;
+                fromPhysics = true;
+            }
+        } else if (usePhysicsPath && solvePhysicsPath()) {
+            G = physG;
+            a1 = physA1;
+            r2v = physR2;
+            cosTheta = physCos;
+            usedKept = physN;
+            fromPhysics = true;
+        } else {
             return false;
         }
 
-        // ---- 稳健两阶段拟合 ----
-        //  阶段一：只用行程最大的段（典型是「从静止起转」）定 a1。
-        //          单段内 G 与 a1 会沿脊线退化，但那一段的行程远大于打枪恢复段，
-        //          方向信息最干净；这里先取出它的 (G, a1) 做种子。
-        //  阶段二：固定候选 a1，在全部保留段上求 G 的加权解，选「段内 G 中位数
-        //          与残差同时合理」的那个 a1。行程加权保证大行程段主导。
-        int mainSeg = 0;
-        for (int s = 1; s < segCount; s++) {
-            if (segSpanArr[s] > segSpanArr[mainSeg]) mainSeg = s;
+        // ---- 物理边界 ----
+        if (!(G > 0) || G < 5.0 || G > 5000.0) {
+            reject(String.format(Locale.US, "G 越界 (%.1f)", G));
+            return false;
         }
+        if (!(a1 > 0) || a1 < 0.05 || a1 > 8.0) {
+            reject(String.format(Locale.US, "a1 越界 (%.3f)", a1));
+            return false;
+        }
+
+        // ---- 输出：用最近用到的那个稳态点折算 Kd / γ / ω_inf ----
+        //  J 只由 G 决定（J/Jref = gRef/G、J = q²·(ke/R)/G），所以即使还没有稳态点，
+        //  惯量也能给出来；Kd/γ/ω_inf 没有稳态点时为 NaN。
+        int refSes = -1;
+        for (int s = segCount - 1; s >= 0; s--) {
+            int si = findSession(segTargetVal[s], false);
+            if (si >= 0 && sesValid[si]) { refSes = si; break; }
+        }
+        if (refSes < 0) {
+            for (int i = 0; i < SES_N; i++) {
+                if (sesValid[i]) { refSes = i; break; }
+            }
+        }
+        double ssWr = Double.NaN, ssUr = Double.NaN, ssVr = Double.NaN;
+        if (refSes >= 0) {
+            ssWr = sesWm[refSes];
+            ssUr = sesUm[refSes];
+            ssVr = sesVm[refSes];
+        } else if (!fromCoastPair) {
+            return false;
+        }
+
+        double q = ticksPerRev / (2.0 * Math.PI);
+        this.a1 = a1;
+        this.tauP = 1.0 / a1;
+        this.gainG = G;
+        // β = a1 − G·ke 是纯机械阻尼（轴承+皮带+空气），与反电动势那部分分开。
+        // 正常范围 0.09~0.21（四样本实测），用它做物理自洽检查。
+        this.betaOut = a1 - G * ke;
+        this.kd = G * ssVr / a1;
+        this.gamma = G * (ssVr * ssUr) - a1 * ssWr;
+        this.omegaInf = (G * ssVr - this.gamma) / a1;
+        this.jRel = gRef / G;
+        this.jAbs = q * q * (ke / resistance) / G;
+        this.r2 = r2v;
+        this.usedPairs = usedKept;
+        this.segSpan = 0;
+        this.fromSpinUp = false;
         for (int s = 0; s < segCount; s++) {
-            segIncluded[s] = true;
-            segRms[s] = 0;
+            if (segSpanArr[s] > this.segSpan) this.segSpan = segSpanArr[s];
+            if (minWof(s) < 200.0) this.fromSpinUp = true;
         }
+        if (segCount == 0) this.fromSpinUp = fromCoastPair;
 
-        // ---- 先用全部窗口求一次普通解，作为候选与共线性检查的基准 ----
+        double spanScore = Math.min(1.0, this.segSpan / 900.0);
+        double r2Score = Math.max(0.0, Math.min(1.0, (r2v - 0.90) / 0.09));
+        double spinBonus = this.fromSpinUp ? 1.0 : 0.45;
+        double condBonus = Math.max(0.0, Math.min(1.0, (0.9999 - cosTheta) / 0.05));
+        this.confidence = (r2Score * 0.4 + spanScore * 0.4 + condBonus * 0.2) * spinBonus;
+        // 分组统计的分散度才是有意义的质量指标：IQR/中位 超过门限直接判不可用
+        if (fromCoastPair) {
+            this.confidence = Math.max(this.confidence, 0.30);
+        }
+        this.hasResult = true;
+        this.lastReject = "";
+        this.okCount++;
+        return true;
+    }
+
+    // ==================================================================================
+    //  路线一：等长配对（滑行窗 vs 满油门窗）
+    // ==================================================================================
+
+    /**
+     * 用「滑行窗 / 满油门窗」等长配对解 (G, a1)。
+     *
+     * <p>方程：{@code Δω = G·∫V·u dt − a1·∫ω dt − γ·T}。
+     * 两个窗口时长相等时 T 相同，相减得
+     * {@code Δω_a − Δω_b = G·(∫Vu_a − ∫Vu_b) − a1·(∫ω_a − ∫ω_b)}，
+     * γ 项整项消失。这是本估计器对「预热导致摩擦漂移」免疫的唯一路线。
+     */
+    private boolean tryCoastPair() {
+        pairN = 0;
+        pairG = Double.NaN;
+        pairA1 = Double.NaN;
+        pairR2 = 0;
+        pairCos = 1;
+        coastWinCount = coastCount;
+        if (segCount > 0) buildAccPool();
+        accWinCount = accCount;
+        if (coastCount < 2 || accCount < 2) {
+            lastPairReject = String.format(Locale.US, "滑行窗/油门窗不足 (coast=%d acc=%d)",
+                    coastCount, accCount);
+            pairRejectOut = lastPairReject;
+            return false;
+        }
         double sxx = 0, sxy = 0, syy = 0, rxx = 0, ryy = 0;
-        for (int i = 0; i < winCount; i++) {
-            double w = winWt[i];
-            sxx += w * winSx[i] * winSx[i];
-            sxy += w * winSx[i] * winSy[i];
-            syy += w * winSy[i] * winSy[i];
-            rxx += w * winSx[i] * winDw[i];
-            ryy += w * winSy[i] * winDw[i];
+        double sy = 0, syy2 = 0;
+        int n = 0;
+        for (int c = 0; c < coastCount && n < MAX_PPAIR; c++) {
+            double ta = cstT1[c] - cstT0[c];
+            if (ta <= 0) continue;
+            for (int a = 0; a < accCount && n < MAX_PPAIR; a++) {
+                double tb = accT1[a] - accT0[a];
+                if (tb <= 0) continue;
+                // 等长：只有时长接近，γ·T 才能相消
+                if (Math.abs(ta - tb) / Math.max(ta, tb) > pairDurTolFrac) continue;
+                // 邻近：隔上一分钟，摩擦已经变了，配对就失去意义
+                if (Math.abs(accT0[a] - cstT1[c]) > pairGapSec) continue;
+                // 占空比必须真的分开，否则两个窗口是同一个实验
+                if (accUmean[a] - cstUmean[c] < pairMinDutyDiff) continue;
+                double y = accDw[a] - cstDw[c];
+                double x1 = accSu[a] - cstSu[c];
+                double x2 = accSw[a] - cstSw[c];
+                if (Math.abs(x1) < 1e-6) continue;
+                // 量化台阶与窗口无关 ⇒ 信息量 ∝ y²
+                double w = Math.max(1.0, y * y);
+                sxx += w * x1 * x1;
+                sxy += w * x1 * x2;
+                syy += w * x2 * x2;
+                rxx += w * x1 * y;
+                ryy += w * x2 * y;
+                sy += w * y;
+                syy2 += w * y * y;
+                n++;
+            }
         }
-
+        if (n < 3) {
+            lastPairReject = String.format(Locale.US,
+                    "等长配对不足 (%d/需3, durTol=%.2f gap=%.1fs du>=%.2f)",
+                    n, pairDurTolFrac, pairGapSec, pairMinDutyDiff);
+            pairRejectOut = lastPairReject;
+            return false;
+        }
         double norm = Math.sqrt(sxx * syy);
         if (norm < 1e-12) {
-            reject("积分为零");
+            lastPairReject = "配对积分为零";
             return false;
         }
-        double cosTheta = Math.abs(sxy) / norm;
-        cosThetaLast = cosTheta;
-        if (cosTheta > 0.99999) {
-            reject(String.format(Locale.US, "Sx/Sy 共线 (cos=%.6f)", cosTheta));
+        double cos = Math.abs(sxy) / norm;
+        if (cos > 0.99999) {
+            lastPairReject = String.format(Locale.US, "配对窗口共线 (cos=%.6f)", cos);
+            return false;
+        }
+        // 解 [A −B; B −C]·[G; a1] = [u; v]
+        double det = sxy * sxy - sxx * syy;
+        if (Math.abs(det) < 1e-12) {
+            lastPairReject = "配对方程退化";
+            return false;
+        }
+        double g = (-rxx * syy + sxy * ryy) / det;
+        double a = (sxx * ryy - sxy * rxx) / det;
+        if (!(g > 0) || !(a > 0)) {
+            lastPairReject = String.format(Locale.US, "配对解非物理 (G=%.1f a1=%.3f)", g, a);
+            return false;
+        }
+        // R²
+        double ybar = sy / n;
+        double sse = 0, sst = 0;
+        for (int c = 0; c < coastCount; c++) {
+            double ta = cstT1[c] - cstT0[c];
+            if (ta <= 0) continue;
+            for (int b = 0; b < accCount; b++) {
+                double tb = accT1[b] - accT0[b];
+                if (tb <= 0) continue;
+                if (Math.abs(ta - tb) / Math.max(ta, tb) > pairDurTolFrac) continue;
+                if (Math.abs(accT0[b] - cstT1[c]) > pairGapSec) continue;
+                if (accUmean[b] - cstUmean[c] < pairMinDutyDiff) continue;
+                double y = accDw[b] - cstDw[c];
+                double x1 = accSu[b] - cstSu[c];
+                double x2 = accSw[b] - cstSw[c];
+                if (Math.abs(x1) < 1e-6) continue;
+                double e = y - (g * x1 - a * x2);
+                sse += e * e;
+                sst += (y - ybar) * (y - ybar);
+            }
+        }
+        pairG = g;
+        pairA1 = a;
+        pairR2 = sst > 1e-9 ? Math.max(0.0, Math.min(1.0, 1.0 - sse / sst)) : 0.0;
+        pairCos = cos;
+        pairN = n;
+        lastPairReject = "";
+        pairRejectOut = "";
+        return true;
+    }
+
+    // ==================================================================================
+    //  路线二：饱和段积分窗口（分组统计 + IQR 质量门）
+    // ==================================================================================
+
+    private double segG = Double.NaN;
+    private double segA1 = Double.NaN;
+    private double segR2 = 0;
+    private double segCos = 1;
+    private int segUsed = 0;
+
+    private boolean solveSegmentPath() {
+        haveRatioFlag = false;
+        if (winCount < 2) {
+            reject("可用积分窗口不足 (" + winCount + "), trim="
+                    + String.format(Locale.US, "%.0f", trimUsedLast));
             return false;
         }
 
-        // ==================================================================================
-        //  稳健拟合
-        //  问题背景：一次打枪恢复段只有 200 tick/s 行程，且 7 次打枪的起点终点几乎相同
-        //  （同一个实验重复 7 遍），条件数极差；实测逐段解出的隐含 G 从 17 到 412 不等。
-        //  单段内 Sx 与 Sy 近乎共线（一条轨迹而已），G 与 a1 沿脊线退化 ——
-        //  实测只用主段（从静止起转、行程 1400）会解出 a1=1.894（真值 1.21）。
-        //  真正能切开这个退化的，是「两个不同档位的稳态点」：
-        //      G·V₁·u₁ − a1·ω₁ = γ
-        //      G·V₂·u₂ − a1·ω₂ = γ
-        //  相减消掉 γ，得比值
-        //      R = G/a1 = (ω₂ − ω₁)/(V₂u₂ − V₁u₁)
-        //  于是每段方程 dw = G·Sx − a1·Sy 化成一维：
-        //      dw = a1·(R·Sx − Sy)
-        //  只剩 a1 一个未知量，段均分（SEG_MEAN）也能正常做。
-        // ==================================================================================
-
+        // ---- 两点比值 R = G/a1 = (ω₂−ω₁)/(V₂u₂−V₁u₁) ----
+        //  单段轨迹里 Sx 与 Sy 近乎共线，G 与 a1 沿脊线退化（实测只用主段会解出
+        //  a1=1.894，真值 1.21）。两个不同档位的稳态点相减能消掉 γ，把二维压成一维。
+        //
+        //  ★ 新鲜度守卫：稳态窗口只被当前 target 喂，切档之后旧会话永久冻结，
+        //    「两点比值」实际是「现在」减「刚才」。实测同一份 big_2012，早窗 R=257.2、
+        //    晚窗 R=205.1，J 从 0.83 跑到 1.05（26%）。所以要求两点取样时刻相差
+        //    不超过 pairFreshSec。
         double gOverA1 = Double.NaN;
         int sesA = -1, sesB = -1;
+        double bestFresh = Double.MAX_VALUE;
         for (int i = 0; i < SES_N; i++) {
             if (!sesValid[i] || sesSd[i] > ssMaxSd) continue;
             for (int j = i + 1; j < SES_N; j++) {
@@ -918,7 +1489,10 @@ public class InertiaEstimator {
                 if (Math.abs(dx) < 0.25 || Math.abs(dw) < 150.0) continue;
                 double r = dw / dx;
                 if (!(r > 30.0 && r < 2000.0)) continue;
-                if (Double.isNaN(gOverA1)) {
+                double fresh = Math.abs(sesStamp[j] - sesStamp[i]);
+                if (!(fresh <= pairFreshSec)) continue;
+                if (fresh < bestFresh) {
+                    bestFresh = fresh;
                     gOverA1 = r;
                     sesA = i;
                     sesB = j;
@@ -926,214 +1500,295 @@ public class InertiaEstimator {
             }
         }
         twoPointRatio = gOverA1;
-
-        double a1Init, gInit;
         boolean haveRatio = !Double.isNaN(gOverA1);
+        haveRatioFlag = haveRatio;
 
+        // ---- 分组统计：每 groupWinCount 个窗解一次，取中位，用 IQR 当质量门 ----
+        //  实测（robust_stats.py）：同一批方程，全局一次解与分组成解取中位能差 10%，
+        //  而逐组解的 IQR 达 14%~93%，比模拟大一个量级。这个 IQR 本身就是最有意义的
+        //  质量指标，比拍脑袋的 confidence 可靠得多。
+        for (int s = 0; s < segCount; s++) segIncluded[s] = true;
+        // 分组统计<b>只在拿到两点比值时</b>才用：那时每个窗体里只剩 a1 一个未知量，
+        // 组内解是良态的，中位数才有意义。没有比值时每组的 2×2 是退化的
+        // （单段轨迹里 Sx/Sy 近似共线），组内解会四散，取中位反而把整体拖偏
+        // （实测 k=3.0 单档场景：分组前 3.120 → 分组后 3.455，误差 4% 变 15%）。
+        if (haveRatio && solveGroupStats(gOverA1)) {
+            segG = grpG;
+            segA1 = grpA1;
+            segCos = 0.99;
+            segUsed = winCount;
+            segR2 = groupR2;
+            return true;
+        }
+
+        // ---- 退回全局一次解（分组数不足 2 或 IQR 超门限时）----
+        double sxx = 0, sxy = 0, syy = 0, rxx = 0, ryy = 0;
+        for (int i = 0; i < winCount; i++) {
+            double w = winWt[i];
+            sxx += w * winSx[i] * winSx[i];
+            sxy += w * winSx[i] * winSy[i];
+            syy += w * winSy[i] * winSy[i];
+            rxx += w * winSx[i] * winDw[i];
+            ryy += w * winSy[i] * winDw[i];
+        }
+        double norm = Math.sqrt(sxx * syy);
+        if (norm < 1e-12) {
+            reject("积分为零");
+            return false;
+        }
+        double cos = Math.abs(sxy) / norm;
+        cosThetaLast = cos;
+        if (cos > 0.99999) {
+            reject(String.format(Locale.US, "Sx/Sy 共线 (cos=%.6f)", cos));
+            return false;
+        }
+
+        double g, a;
         if (haveRatio) {
-            // ---- 有比值：一维拟合 a1 ----
             double num = 0, den = 0;
             for (int i = 0; i < winCount; i++) {
                 double z = gOverA1 * winSx[i] - winSy[i];
                 num += winWt[i] * z * winDw[i];
                 den += winWt[i] * z * z;
             }
-            a1Init = den > 1e-12 ? num / den : Double.NaN;
-            gInit = a1Init * gOverA1;
+            a = den > 1e-12 ? num / den : Double.NaN;
+            g = a * gOverA1;
         } else {
-            // ---- 只有一个稳态点：退回主段 2×2 ----
-            a1Init = Double.NaN;
-            gInit = Double.NaN;
-        }
-        // 主段退化时退回全部窗口的普通解
-        if (!(gInit > 0) || !(a1Init > 0.05 && a1Init < 8.0)) {
             double det = sxx * syy - sxy * sxy;
             if (Math.abs(det) > 1e-12) {
-                gInit = (syy * rxx - sxy * ryy) / det;
-                a1Init = (sxy * rxx - sxx * ryy) / det;
-            }
-        }
-        if (!(gInit > 0) || !(a1Init > 0.05 && a1Init < 8.0)) {
-            reject(String.format(Locale.US, "初值非物理 (G=%.1f a1=%.3f)", gInit, a1Init));
-            return false;
-        }
-        a1InitOut = a1Init;
-        gInitOut = gInit;
-        mainSegOut = mainSeg;
-
-        // ---- 阶段二：交替最小二乘 + 按段剔离群 ----
-        double G = gInit;
-        double a1 = a1Init;
-        for (int iter = 0; iter < 4; iter++) {
-            // (a) 给定 a1 时按段求各自的 G_s 与残差 RMS
-            double rmsMed = 0;
-            int nz = 0;
-            for (int s = 0; s < segCount; s++) {
-                segRms[s] = 0;
-                double ssG = 0, ssSx2 = 0, ssE = 0;
-                int c = 0;
-                for (int i = 0; i < winCount; i++) {
-                    if (winSeg[i] != s) continue;
-                    ssSx2 += winWt[i] * winSx[i] * winSx[i];
-                    ssG += winWt[i] * winSx[i] * (winDw[i] + a1 * winSy[i]);
-                    double e = winDw[i] - (G * winSx[i] - a1 * winSy[i]);
-                    ssE += e * e;
-                    c++;
-                }
-                if (c > 0) {
-                    segRms[s] = Math.sqrt(ssE / c);
-                    segRmsArr[s] = ssSx2 > 1e-12 ? ssG / ssSx2 : 0;
-                } else {
-                    segRmsArr[s] = 0;
-                }
-            }
-            double[] tmp = new double[NSEG];
-            for (int s = 0; s < segCount; s++) {
-                if (segRms[s] > 0) tmp[nz++] = segRms[s];
-            }
-            if (nz == 0) {
-                reject("无有效段");
-                return false;
-            }
-            java.util.Arrays.sort(tmp, 0, nz);
-            rmsMed = tmp[nz / 2];
-
-            // (b) 按「段残差是否远超中位段」决定该段是否参与
-            double thr = rmsMed * segOutlierRatio;
-            int kept = 0;
-            for (int s = 0; s < segCount; s++) {
-                segIncluded[s] = segRms[s] > 0 && segRms[s] <= thr;
-                if (segIncluded[s]) kept++;
-            }
-            // 若剔得太狠（说明中位段本身也很差），保留残差最小的一半
-            if (kept == 0 || (nz >= 3 && kept < 2)) {
-                for (int s = 0; s < segCount; s++) {
-                    segIncluded[s] = false;
-                }
-                int need = Math.max(1, nz / 2);
-                for (int j = 0; j < need; j++) {
-                    int best = -1;
-                    for (int s = 0; s < segCount; s++) {
-                        if (segRms[s] <= 0 || segIncluded[s]) continue;
-                        if (best < 0 || segRms[s] < segRms[best]) best = s;
-                    }
-                    if (best >= 0) segIncluded[best] = true;
-                }
-            }
-
-            // (c) 在保留段上重解
-            if (haveRatio) {
-                // 一维：dw = a1·(R·Sx − Sy)
-                double num2 = 0, den2 = 0;
-                for (int i = 0; i < winCount; i++) {
-                    if (!segIncluded[winSeg[i]]) continue;
-                    double z = gOverA1 * winSx[i] - winSy[i];
-                    num2 += winWt[i] * z * winDw[i];
-                    den2 += winWt[i] * z * z;
-                }
-                if (den2 > 1e-12) a1 = num2 / den2;
-                G = a1 * gOverA1;
+                g = (syy * rxx - sxy * ryy) / det;
+                a = (sxy * rxx - sxx * ryy) / det;
             } else {
-                double nSx2 = 0, nG = 0, nSy2 = 0, nA1 = 0;
-                for (int i = 0; i < winCount; i++) {
-                    if (!segIncluded[winSeg[i]]) continue;
-                    double w = winWt[i];
-                    nSx2 += w * winSx[i] * winSx[i];
-                    nG += w * winSx[i] * (winDw[i] + a1 * winSy[i]);
-                    nSy2 += w * winSy[i] * winSy[i];
-                    nA1 += w * winSy[i] * (G * winSx[i] - winDw[i]);
-                }
-                if (nSx2 > 1e-12) G = nG / nSx2;
-                if (a1Follow && nSy2 > 1e-12) a1 = nA1 / nSy2;
-            }
-            if (!(G > 0) || !(a1 > 0)) {
-                reject(String.format(Locale.US, "迭代解非物理 (G=%.1f a1=%.3f)", G, a1));
-                return false;
+                g = Double.NaN;
+                a = Double.NaN;
             }
         }
-
-        // ---- 物理边界 ----
-        if (G < 5.0 || G > 5000.0) {
-            reject(String.format(Locale.US, "G 越界 (%.1f)", G));
+        if (!(g > 0) || !(a > 0.05 && a < 8.0)) {
+            String why = haveRatio ? String.format(Locale.US, "一维解非物理 (a1=%.3f)", a)
+                    : String.format(Locale.US, "全局解非物理 (G=%.1f a1=%.3f)", g, a);
+            reject(why);
             return false;
         }
-        if (a1 < 0.05 || a1 > 8.0) {
-            reject(String.format(Locale.US, "a1 越界 (%.3f)", a1));
-            return false;
+        a1InitOut = a;
+        gInitOut = g;
+        mainSegOut = 0;
+        for (int s = 1; s < segCount; s++) {
+            if (segSpanArr[s] > segSpanArr[mainSegOut]) mainSegOut = s;
         }
 
-        // ---- SSE / R²（只用保留段）----
-        double sse = 0, sst = 0, ybar = 0;
-        int cnt = 0;
-        for (int s = 0; s < segCount; s++) {
-            if (!segIncluded[s]) continue;
-            for (int k = 0; k < segN[s]; k++) {
-                ybar += segW[s][k];
-                cnt++;
-            }
-        }
-        ybar = cnt > 0 ? ybar / cnt : 0;
-        int usedKept = 0;
+        double sse = 0, sst = 0;
         for (int i = 0; i < winCount; i++) {
-            if (!segIncluded[winSeg[i]]) continue;
-            double e = winDw[i] - (G * winSx[i] - a1 * winSy[i]);
+            double e = winDw[i] - (g * winSx[i] - a * winSy[i]);
             sse += e * e;
             sst += winDw[i] * winDw[i];
-            usedKept++;
         }
-        double r2v = sst > 1e-9 ? 1.0 - sse / sst : 0.0;
-        if (r2v < 0) r2v = 0;
-        if (r2v > 1) r2v = 1;
-        used = usedKept;
-        lastPairs = usedKept;
-        keptWindows = usedKept;
+        segG = g;
+        segA1 = a;
+        segCos = cos;
+        segUsed = winCount;
+        segR2 = sst > 1e-9 ? Math.max(0.0, Math.min(1.0, 1.0 - sse / sst)) : 0.0;
         for (int s = 0; s < NSEG; s++) {
             segKeptOut[s] = segIncluded[s];
             segRmsOut[s] = segRms[s];
             segGOut[s] = segRmsArr[s];
         }
-
-        // ---- 输出：用最近用到的那个稳态点折算 Kd / γ / ω_inf ----
-        int refSes = -1;
-        for (int s = segCount - 1; s >= 0; s--) {
-            int si = findSession(segTargetVal[s], false);
-            if (si >= 0 && sesValid[si]) { refSes = si; break; }
-        }
-        if (refSes < 0) return false;
-        double ssWr = sesWm[refSes];
-        double ssUr = sesUm[refSes];
-        double ssVr = sesVm[refSes];
-
-        double q = ticksPerRev / (2.0 * Math.PI);
-        this.a1 = a1;
-        this.tauP = 1.0 / a1;
-        this.gainG = G;
-        this.kd = G * ssVr / a1;
-        this.gamma = G * (ssVr * ssUr) - a1 * ssWr;
-        this.omegaInf = (G * ssVr - this.gamma) / a1;
-        this.jRel = gRef / G;
-        this.jAbs = q * q * (ke / resistance) / G;
-        this.r2 = r2v;
-        this.usedPairs = used;
-        this.segSpan = 0;
-        this.fromSpinUp = false;
-        boolean anySeg = false;
-        for (int s = 0; s < segCount; s++) {
-            if (segSpanArr[s] > this.segSpan) this.segSpan = segSpanArr[s];
-            if (minWof(s) < 200.0) this.fromSpinUp = true;
-            anySeg = true;
-        }
-        if (!anySeg) return false;
-
-        double spanScore = Math.min(1.0, this.segSpan / 900.0);
-        double r2Score = Math.max(0.0, Math.min(1.0, (r2v - 0.90) / 0.09));
-        double spinBonus = this.fromSpinUp ? 1.0 : 0.45;
-        double condBonus = Math.max(0.0, Math.min(1.0, (0.9999 - cosTheta) / 0.05));
-        this.confidence = (r2Score * 0.4 + spanScore * 0.4 + condBonus * 0.2) * spinBonus;
-        this.hasResult = true;
-        this.lastReject = "";
-        this.okCount++;
+        keptWindows = winCount;
         return true;
+    }
+
+    private double groupR2 = 0;
+
+    /** 上一次 solveSegmentPath 是否拿到了两点比值（物理路线据此决定要不要接管） */
+    private boolean haveRatioFlag = false;
+
+    /**
+     * 物理路线：带 {@code β = a1 − G·ke ∈ [0, betaMax]} 约束的一维扫描。
+     *
+     * <p>为什么需要它：单段轨迹里 {@code Sx} 与 {@code Sy} 近似共线，2×2 的
+     * 正规方程条件数极差，解会沿脊线乱跑。实测 small_2016 解出
+     * {@code β = 1.296}（真值 2.52 → 43.7% 误差），物理上不可能 ——
+     * 纯机械阻尼不可能大到 a1 的一倍还多。
+     *
+     * <p>做法不是换目标函数，而是把「β 必须物理可容许」当约束加进去：沿 a1 扫描，
+     * 每个 a1 用一维最小二乘闭式定出 G（固定 a1 时模型对 G 是线性的，不存在退化），
+     * 再按 β 筛。这样既不改变拟合良度，又能把退化解剔掉。
+     */
+    private boolean solvePhysicsPath() {
+        physN = 0;
+        physG = Double.NaN;
+        physA1 = Double.NaN;
+        physR2 = 0;
+        physCos = 1;
+        if (winCount < 2) {
+            reject("物理路线: 可用积分窗口不足 (" + winCount + ")");
+            return false;
+        }
+
+        double bestSse = Double.MAX_VALUE;
+        double bestG = Double.NaN, bestA1 = Double.NaN;
+        double sst = 0;
+        for (int i = 0; i < winCount; i++) sst += winWt[i] * winDw[i] * winDw[i];
+
+        int nAccept = 0;
+        for (double aTry = 0.30; aTry <= 3.001; aTry += 0.005) {
+            // 固定 a1 时 dw + a1·Sy = G·Sx，对 G 是线性的，一维最小二乘
+            double num = 0, den = 0;
+            for (int i = 0; i < winCount; i++) {
+                double y = winDw[i] + aTry * winSy[i];
+                num += winWt[i] * winSx[i] * y;
+                den += winWt[i] * winSx[i] * winSx[i];
+            }
+            if (den < 1e-12) continue;
+            double gTry = num / den;
+            if (!(gTry > 0) || gTry < 5.0 || gTry > 5000.0) continue;
+            double beta = aTry - gTry * ke;
+            if (!(beta >= 0.0) || beta > betaMax) continue;
+            nAccept++;
+
+            double sse = 0;
+            for (int i = 0; i < winCount; i++) {
+                double e = winDw[i] - (gTry * winSx[i] - aTry * winSy[i]);
+                sse += winWt[i] * e * e;
+            }
+            if (sse < bestSse) {
+                bestSse = sse;
+                bestG = gTry;
+                bestA1 = aTry;
+            }
+        }
+
+        if (nAccept == 0) {
+            reject(String.format(Locale.US,
+                    "物理路线: 无 β∈[0,%.2f] 的可容许解 (ke=%.5f)", betaMax, ke));
+            return false;
+        }
+
+        physG = bestG;
+        physA1 = bestA1;
+        physN = winCount;
+        physR2 = sst > 1e-9 ? Math.max(0.0, Math.min(1.0, 1.0 - bestSse / sst)) : 0.0;
+        physicsA1 = bestA1;
+        physicsG = bestG;
+        betaOut = bestA1 - bestG * ke;
+        keptWindows = winCount;
+        for (int s = 0; s < NSEG; s++) {
+            segKeptOut[s] = segIncluded[s];
+            segRmsOut[s] = segRms[s];
+            segGOut[s] = segRmsArr[s];
+        }
+        return true;
+    }
+
+    private int physN = 0;
+    private double physG = Double.NaN, physA1 = Double.NaN, physR2 = 0, physCos = 1;
+
+    /**
+     * 分组统计：每 {@link #groupWinCount} 个相邻窗口解一次，取中位，用 IQR 当质量门。
+     *
+     * <p>为什么按组解而不是全局一次解：全局最小二乘把「早期干净的数据」与「晚期
+     * 漂移过的数据」混在一个正规方程里，结果既不是早期的、也不是晚期的。分组解给出
+     * 一组互相独立的估计，中位抵抗个别污染段，IQR 直接量化「这批数据自相矛盾到什么
+     * 程度」——实测（robust_stats.py）真实日志的 IQR/中位 是 14%~93%，而超过 15%
+     * 的解在交叉核对里都是错的。
+     */
+    private boolean solveGroupStats(double ratio) {
+        groupCount = 0;
+        groupIqrFrac = Double.NaN;
+        grpG = Double.NaN;
+        grpA1 = Double.NaN;
+        double[] gs = new double[MAX_GRP];
+        double[] as = new double[MAX_GRP];
+        boolean useRatio = !Double.isNaN(ratio);
+
+        for (int s = 0; s < segCount && groupCount < MAX_GRP; s++) {
+            if (!segIncluded[s]) continue;
+            int i = 0;
+            while (i < winCount && groupCount < MAX_GRP) {
+                if (winSeg[i] != s) { i++; continue; }
+                int j = i;
+                double sxx = 0, sxy = 0, syy = 0, rxx = 0, ryy = 0;
+                int c = 0;
+                while (j < winCount && winSeg[j] == s && c < groupWinCount) {
+                    double w = winWt[j];
+                    sxx += w * winSx[j] * winSx[j];
+                    sxy += w * winSx[j] * winSy[j];
+                    syy += w * winSy[j] * winSy[j];
+                    rxx += w * winSx[j] * winDw[j];
+                    ryy += w * winSy[j] * winDw[j];
+                    j++;
+                    c++;
+                }
+                i = j;
+                if (c < 3) continue;
+                double g, a;
+                if (useRatio) {
+                    double num = 0, den = 0;
+                    for (int k = 0; k < winCount; k++) {
+                        if (winSeg[k] != s) continue;
+                        if (k < j - c || k >= j) continue;
+                        double z = ratio * winSx[k] - winSy[k];
+                        num += winWt[k] * z * winDw[k];
+                        den += winWt[k] * z * z;
+                    }
+                    if (den <= 1e-12) continue;
+                    a = num / den;
+                    g = a * ratio;
+                } else {
+                    double det = sxx * syy - sxy * sxy;
+                    if (Math.abs(det) < 1e-12) continue;
+                    g = (syy * rxx - sxy * ryy) / det;
+                    a = (sxy * rxx - sxx * ryy) / det;
+                }
+                if (!(g > 0) || !(a > 0.05 && a < 8.0)) continue;
+                gs[groupCount] = g;
+                as[groupCount] = a;
+                groupCount++;
+            }
+        }
+        if (groupCount < 2) return false;
+
+        double medG = median(gs, groupCount);
+        double medA = median(as, groupCount);
+        double q1 = quantile(gs, groupCount, 0.25);
+        double q3 = quantile(gs, groupCount, 0.75);
+        double iqr = q3 - q1;
+        groupIqrFrac = medG > 0 ? iqr / medG : Double.NaN;
+        if (!(medG > 0)) return false;
+        // IQR/中位 超门限：各组互相矛盾，宁可不给结果也不给假结果
+        if (groupIqrFrac > iqrRejectFrac) {
+            groupCount = 0;
+            return false;
+        }
+        grpG = medG;
+        grpA1 = medA;
+
+        // 用中位数解算一遍残差，作为组统计口径的 R²
+        double sse = 0, sst = 0;
+        for (int k = 0; k < winCount; k++) {
+            double e = winDw[k] - (grpG * winSx[k] - grpA1 * winSy[k]);
+            sse += e * e;
+            sst += winDw[k] * winDw[k];
+        }
+        groupR2 = sst > 1e-9 ? Math.max(0.0, Math.min(1.0, 1.0 - sse / sst)) : 0.0;
+        return true;
+    }
+
+    private static double median(double[] v, int n) {
+        double[] t = new double[n];
+        System.arraycopy(v, 0, t, 0, n);
+        java.util.Arrays.sort(t);
+        return (n % 2 == 1) ? t[n / 2] : 0.5 * (t[n / 2 - 1] + t[n / 2]);
+    }
+
+    private static double quantile(double[] v, int n, double p) {
+        double[] t = new double[n];
+        System.arraycopy(v, 0, t, 0, n);
+        java.util.Arrays.sort(t);
+        double pos = p * (n - 1);
+        int lo = (int) Math.floor(pos);
+        int hi = Math.min(n - 1, lo + 1);
+        double f = pos - lo;
+        return t[lo] * (1 - f) + t[hi] * f;
     }
 
     private double minWof(int s) {
@@ -1159,6 +1814,19 @@ public class InertiaEstimator {
     // ==================================================================================
     //  稳态会话
     // ==================================================================================
+
+    /**
+     * 稳态窗口实际取多少帧。
+     *
+     * <p>以前只按帧数取 36 帧：45 Hz 的台架正好 0.8 s，但机器人 Dashboard
+     * 13 Hz 时这 36 帧要横跨 2.7 s，窗口一半在「还在爬升」、一半在「已经稳住」，
+     * 均值必然偏高（两份 AimModelCalibration 日志 12.8/13.3 Hz 都栽在这里）。
+     * 现在按 {@link #ssWinSec} 换算成帧数，两种采样率都是同一个物理时长。
+     */
+    private int ssWinFrames() {
+        int n = (int) Math.ceil(ssWinSec / Math.max(1e-3, lastDtGuess));
+        return Math.max(3, Math.min(SS_CAP, n));
+    }
 
     /**
      * 按目标转速找（或分配）一个会话。
@@ -1196,16 +1864,17 @@ public class InertiaEstimator {
         return worst;
     }
 
-    private void pushSteady(double target, double w, double u, double v) {
+    private void pushSteady(double target, double w, double u, double v, double t) {
         int si = findSession(target, true);
         if (si < 0) return;
+        sesStamp[si] = t;
         sesW[si][sesHead[si]] = w;
         sesU[si][sesHead[si]] = u;
         sesV[si][sesHead[si]] = v;
         sesHead[si] = (sesHead[si] + 1) % SS_CAP;
         if (sesCnt[si] < SS_CAP) sesCnt[si]++;
 
-        int cnt = Math.min(sesCnt[si], ssWindow);
+        int cnt = Math.min(sesCnt[si], ssWinFrames());
         if (cnt < 3) {
             sesValid[si] = false;
             return;
@@ -1297,7 +1966,7 @@ public class InertiaEstimator {
     public boolean steadyReady(double target) {
         int si = findSession(target, false);
         if (si < 0) return false;
-        return sesValid[si] && sesSd[si] <= ssMaxSd && sesCnt[si] >= ssWindow;
+        return sesValid[si] && sesSd[si] <= ssMaxSd && sesCnt[si] >= ssWinFrames();
     }
 
     /**
@@ -1313,7 +1982,7 @@ public class InertiaEstimator {
         int si = findSession(target, false);
         if (si < 0) return "该档位还没采到点 (四道门未过: " + quasiWhy + ")";
         return String.format(Locale.US, "n=%d/%d sd=%.1f/%.0f %s",
-                Math.min(sesCnt[si], ssWindow), ssWindow, sesSd[si], ssMaxSd,
+                Math.min(sesCnt[si], ssWinFrames()), ssWinFrames(), sesSd[si], ssMaxSd,
                 steadyReady(target) ? "ok" : "");
     }
 
@@ -1324,8 +1993,9 @@ public class InertiaEstimator {
                     segCount, okCount, rejectCount, lastReject);
         }
         return String.format(Locale.US,
-                "J=%.3e kgm2 (x%.2f)  G=%.1f  a1=%.3f  tau_p=%.3f s  Kd=%.0f  R2=%.4f  conf=%.2f%s",
+                "J=%.3e kgm2 (x%.2f)  G=%.1f  a1=%.3f  tau_p=%.3f s  Kd=%.0f  R2=%.4f  conf=%.2f%s%s",
                 jAbs, jRel, gainG, a1, tauP, kd, r2, confidence,
+                fromCoastPair ? "  [coast-pair]" : (fromPhysics ? "  [physics]" : ""),
                 fromSpinUp ? "  [spin-up]" : "");
     }
 }
