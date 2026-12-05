@@ -1,7 +1,12 @@
 import { drawChart } from './chart';
 import type { ChartReferenceLine, ChartSeries, ChartStyle } from './chart';
-import { BALL_SPAN_ALPHA, DUTY_FF_COLOR, DUTY_I_COLOR, DUTY_KS_COLOR, DUTY_P_COLOR } from './constants';
-import { ballColor, ballMark, withAlpha } from './eventChart';
+import {
+  DUTY_FF_COLOR,
+  DUTY_I_COLOR,
+  DUTY_KS_COLOR,
+  DUTY_P_COLOR,
+} from './constants';
+import { ballColor, ballMark, spanColor } from './eventChart';
 import type { FlywheelEvent } from './types';
 
 /**
@@ -9,7 +14,11 @@ import type { FlywheelEvent } from './types';
  * terms of the unclamped controller output; their sum is the requested duty,
  * while `power` is what actually reached the motor after clamping.
  */
-export const DUTY_PARTS: { key: 'dutyKs' | 'dutyFf' | 'dutyP' | 'dutyI'; name: string; color: string }[] = [
+export const DUTY_PARTS: {
+  key: 'dutyKs' | 'dutyFf' | 'dutyP' | 'dutyI';
+  name: string;
+  color: string;
+}[] = [
   { key: 'dutyKs', name: 'kS', color: DUTY_KS_COLOR },
   { key: 'dutyFf', name: 'FF', color: DUTY_FF_COLOR },
   { key: 'dutyP', name: 'P', color: DUTY_P_COLOR },
@@ -22,8 +31,13 @@ export const DUTY_Y_MAX = 1.2;
 
 /** True when at least one sample of the event carries a duty decomposition. */
 export function hasDutyParts(event: FlywheelEvent): boolean {
-  return event.samples.some((sample) => Number.isFinite(sample.dutyKs) || Number.isFinite(sample.dutyFf)
-    || Number.isFinite(sample.dutyP) || Number.isFinite(sample.dutyI));
+  return event.samples.some(
+    (sample) =>
+      Number.isFinite(sample.dutyKs) ||
+      Number.isFinite(sample.dutyFf) ||
+      Number.isFinite(sample.dutyP) ||
+      Number.isFinite(sample.dutyI),
+  );
 }
 
 /**
@@ -46,13 +60,24 @@ export function drawDutyChart(
   const samples = event.samples;
   const hasDuty = samples.some((sample) => Number.isFinite(sample.duty));
   if (samples.length < 2 || !hasDuty) {
-    drawChart(canvas, { series: [], xMin: 0, xMax: 1, style, emptyText: '该事件未上报 duty' });
+    drawChart(canvas, {
+      series: [],
+      xMin: 0,
+      xMax: 1,
+      style,
+      emptyText: '该事件未上报 duty',
+    });
     return;
   }
 
   const ts: number[] = [];
   const duty: number[] = [];
-  const parts: Record<string, number[]> = { dutyKs: [], dutyFf: [], dutyP: [], dutyI: [] };
+  const parts: Record<string, number[]> = {
+    dutyKs: [],
+    dutyFf: [],
+    dutyP: [],
+    dutyI: [],
+  };
   for (const sample of samples) {
     ts.push(sample.t);
     duty.push(sample.duty);
@@ -61,10 +86,17 @@ export function drawDutyChart(
     }
   }
 
-  const series: ChartSeries[] = [{ name: 'duty', color: dutyColor, ts, vs: duty }];
+  const series: ChartSeries[] = [
+    { name: 'duty', color: dutyColor, ts, vs: duty },
+  ];
   if (showParts) {
     for (const part of DUTY_PARTS) {
-      series.push({ name: part.name, color: part.color, ts, vs: parts[part.key] });
+      series.push({
+        name: part.name,
+        color: part.color,
+        ts,
+        vs: parts[part.key],
+      });
     }
   }
 
@@ -72,9 +104,15 @@ export function drawDutyChart(
   const refLines: ChartReferenceLine[] = [];
   if (event.balls.length > 0) {
     event.balls.forEach((ball, i) => {
-      spans.push({ from: ball.tStart, to: ball.tEnd, color: withAlpha(ballColor(i), BALL_SPAN_ALPHA) });
+      spans.push({
+        from: ball.tStart,
+        to: ball.tEnd,
+        color: spanColor(ballColor(i)),
+      });
       if (Number.isFinite(ball.dutyPeak)) {
-        const held = Number.isFinite(ball.dutyPeakMs) ? `（${(ball.dutyPeakMs / 1000).toFixed(2)} s）` : '';
+        const held = Number.isFinite(ball.dutyPeakMs)
+          ? `（${(ball.dutyPeakMs / 1000).toFixed(2)} s）`
+          : '';
         refLines.push({
           y: ball.dutyPeak,
           color: ballColor(i),
@@ -85,9 +123,18 @@ export function drawDutyChart(
       }
     });
   } else {
-    spans.push({ from: event.tStart, to: event.tEnd, color: withAlpha(DUTY_KS_COLOR, BALL_SPAN_ALPHA) });
+    spans.push({
+      from: event.tStart,
+      to: event.tEnd,
+      color: spanColor(DUTY_KS_COLOR),
+    });
     if (Number.isFinite(event.dutyPeak)) {
-      refLines.push({ y: event.dutyPeak, color: DUTY_KS_COLOR, dashed: true, label: `峰值 ${event.dutyPeak.toFixed(3)}` });
+      refLines.push({
+        y: event.dutyPeak,
+        color: DUTY_KS_COLOR,
+        dashed: true,
+        label: `峰值 ${event.dutyPeak.toFixed(3)}`,
+      });
     }
   }
 
