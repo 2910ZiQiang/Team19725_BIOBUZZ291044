@@ -159,7 +159,7 @@ $$
 | 编号 | 模型 | 公式 | 实现 |
 | --- | --- | --- | --- |
 | M1 / M4 | 射程 → 仰角（余切线性回归） | `cot α = cotSlope·R + cotIntercept`，`α = atan2(1, cot α)` | `Params.pitchCot`（`PitchCotModel`） |
-| M2 / M5 | 射程 → 飞轮转速（线性回归） | `s = speedSlope·R + speedIntercept` | `Params.speedModel`（`SpeedModel`） |
+| M2 / M5 | 射程平方 → 转速平方（线性回归） | `s² = speedSlope·R² + speedIntercept`，`s = sqrt(s²)` | `Params.speedModel`（`SpeedModel`） |
 | M3 / M6 | 仰角 → 俯仰舵机位置（分段线性插值） | 按标定点 `(posᵢ, αᵢ)` 线性插值 | `Params.pitchInterp`（`PitchInterpModel`） |
 
 - 射程 `R` 一律先钳到该球模型的 `[minRange, maxRange]`，**区间外取端点值，不做外推**。
@@ -172,8 +172,9 @@ BIG_PARAMS.pitchCot.minRange = 30.0;
 BIG_PARAMS.pitchCot.maxRange = 85.0;
 BIG_PARAMS.pitchCot.cotSlope = -0.012;
 BIG_PARAMS.pitchCot.cotIntercept = 1.31;
-BIG_PARAMS.speedModel.speedSlope = 4.6;
-BIG_PARAMS.speedModel.speedIntercept = 1245.0;
+// 转速模型 s² = k·R² + n：以下为占位（0），需按平方模型重新拟合
+BIG_PARAMS.speedModel.speedSlope = 0.0;
+BIG_PARAMS.speedModel.speedIntercept = 0.0;
 BIG_PARAMS.pitchInterp.setPitchPoints(
         new double[]{0.20, 0.35, 0.50},     // 舵机位置（升序）
         new double[]{70.0, 61.0, 52.0});    // 对应实测仰角 (deg)
@@ -188,7 +189,8 @@ BIG_PARAMS.pitchInterp.setPitchPoints(
 ### 3.5 转速与钳制
 
 ```math
-n^\* = \operatorname{round}(\text{speedSlope}\cdot \hat d + \text{speedIntercept}),\qquad
+m = \text{speedSlope}\cdot \hat d^{\,2} + \text{speedIntercept},\qquad
+n^\* = \operatorname{round}\!\left(\sqrt{\max(m,\ 0)}\right),\qquad
 \hat d = \operatorname{clamp}(d,\ \text{minRange},\ \text{maxRange}),\qquad
 n = \operatorname{clamp}(n^*,\ 0,\ \text{speedMax})
 ```
@@ -234,7 +236,7 @@ if (autoYawSpread > maxShooterYawSpread) {        // 默认 π/2
 - 大球：`p_s = (0, 3)`，`β = atan2(57, 0) = 90°`，`yaw_B = 90°`，`d = 57 in`
 - 小球：`p_s = (0, −3)`，`β = atan2(63, 0) = 90°`，`yaw_S = 90°`，`d = 63 in`
 - 平分：`atan2(sin90°+sin90°, cos90°+cos90°) = 90°`，`feasible = true`
-- 若 `d = 57`：`cot α = cotSlope×57 + cotIntercept` 得 α，再由 M3/M6 插值出 `pitch`；`speed = round(speedSlope×57 + speedIntercept)`（射程先钳到 `[minRange, maxRange]`）
+- 若 `d = 57`：`cot α = cotSlope×57 + cotIntercept` 得 α，再由 M3/M6 插值出 `pitch`；`speed = round(sqrt(speedSlope×57² + speedIntercept))`（射程先钳到 `[minRange, maxRange]`）
 
 ---
 
@@ -589,7 +591,7 @@ OpMode：`AimModelCalibration`（group `Tuning`，[文件](file:///F:/github/BIO
    ```text
    (!requireSettled || ready) && |aimErrorDeg| <= 2.0°
    M1/M4：x = range, y = cot(pitchDeg) → cotSlope / cotIntercept
-   M2/M5：x = range, y = targetSpeed  → speedSlope / speedIntercept
+   M2/M5：x = range², y = targetSpeed²  → speedSlope / speedIntercept
    ```
 
    > 本程序已不再提供「命中」标记，样本筛选只能依据 `ready` 与 `aimErrorDeg`；需要按命中筛选时，

@@ -35,7 +35,7 @@ import java.util.Locale;
  * 每次扳机释放（上升沿）自动记录「位姿 + 射程 + 指令/实际转速 + 仰角 + 瞄准偏差 + 是否已稳定」。
  *
  * <p><b>回归在程序外完成</b>：程序不做拟合，只把记录逐条打到 telemetry（可导出 CSV）；
- * 在 Excel/Python 中拟合 {@code speed = speedSlope·range + speedIntercept} 等模型后，
+ * 在 Excel/Python 中按 {@code speed² = speedSlope·range² + speedIntercept} 等模型拟合后，
  * 填入 {@code Shooter.BIG_PARAMS} / {@code SMALL_PARAMS} 的静态块。本程序<b>不</b>写回
  * {@code Shooter} 静态参数。
  *

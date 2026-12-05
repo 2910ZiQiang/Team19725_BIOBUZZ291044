@@ -149,13 +149,14 @@ $\hat R=\min(\max(R,R_{min}),R_{max})$，不外推；$\alpha$ 单位 rad。
 按 $\alpha$ 分段线性插值得舵机位置，再按 `pitchQuantStep` 量化（默认 0.005）。
 超出表端点时取端点位置，不外推。
 
-3. **转速模型 M2 / M5——线性回归**
+3. **转速模型 M2 / M5——射程平方 → 转速平方的线性回归**
 
 $$
-s=\operatorname{round}(k\cdot\hat R + n)
+s^{2}=k\cdot\hat R^{\,2}+n,\qquad
+s=\operatorname{round}\!\left(\sqrt{\max(0,\ s^{2})}\right)
 $$
 
-再按 `speedMax` 钳制到 `[0, speedMax]`。
+$s^{2}\le 0$、NaN 或溢出（含系数未标定为 0）时取 $s=0$；再按 `speedMax` 钳制到 `[0, speedMax]`。
 
 4. **模型非法兜底**：`pitchCot` / `speedModel` / `pitchInterp` 任一 `isValid()==false` 时，
    返回 `pitch = pitchMax, speed = 0`（不会自动发射）。
@@ -280,9 +281,10 @@ $$
 
 | 参数 | 说明 |
 |---|---|
-| `speedSlope` k | `speed = k·R + n`，单位 (tick/s)/in |
-| `speedIntercept` n | 截距 (tick/s) |
+| `speedSlope` k | `speed² = k·R² + n`，单位 (tick/s)²/in² |
+| `speedIntercept` n | 截距 (tick/s)² |
 | `minRange / maxRange` | 与仰角模型同区间 |
+| 解算 | `speed = sqrt(max(0, k·R² + n))`；结果 ≤0 / 非有限时取 0 |
 
 ### 6.6 飞轮闭环（`FlywheelParams.BIG / SMALL`）
 
@@ -322,7 +324,7 @@ $$
 1. **机械零位**：`YawController.yawZeroTicks` 就地零位（或 `TurretTickTest` 测 `tickPerRad`）；
 2. **俯仰表 M3 / M6**：用 `PitchInterpCalibration` 逐点记录“舵机位置 → 实测仰角”；
 3. **采样本**：`AimModelCalibrationTuner` 在不同射程/仰角/转速下打点，导出 CSV；
-4. **回归**：程序外拟合 `cot α = a·R + b` 与 `speed = k·R + n`，分别填 6.4 / 6.5；
+4. **回归**：程序外拟合 `cot α = a·R + b` 与 `speed² = k·R² + n`（自变量取 `R²`、因变量取 `speed²`），分别填 6.4 / 6.5；
 5. **验证**：现场开“自动参数”对比解算与实际弹道，必要时调 `preSpeedMax`、
    `pitchQuantStep`、`speedDeadband`、`fireHoldTime`。
 

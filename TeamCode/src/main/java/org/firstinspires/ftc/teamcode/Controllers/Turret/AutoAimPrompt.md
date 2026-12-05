@@ -9,7 +9,7 @@
 每个Shooter内部的计算逻辑如下：
 根据球门位置，车辆位姿和发射器相对位置，计算发射器的实际位置，得出需要的平转角（0度对应指向车头，逆时针为正）和射程
 瞄准分三种模式（`Turret.AimMode`，默认 BOTH，自动瞄准时 GP2.LB 循环）：BIG 只让大球对准球门点（小球只预载、扳机恒关），SMALL 镜像；BOTH 让两炮台分别对准球门两端点（`(goal.x, goal.y ± GoalHalfWidthIn)`，宽 20 in，按机器人视角动态分配左右，左端给小球），平转取两方向的劣角平分线，射程改为沿炮台实际指向 `φ = heading + yawTarget` 到球门前沿直线 `x = goal.x` 的距离 `d = (goal.x − shooter.x)/cos φ`（例：夹角 30°、垂直距离 20 in → 40 in）；BIG/SMALL 的射程为对应炮台到球门点的直线距离。BOTH 下若 `wrap(yawSmall − yawBig) < 0`（两连线向内并拢），本帧自动按 SMALL 执行，几何恢复后回到 BOTH。
-仰角是连续量：每颗球 3 个模型（大球 M1~M3 / 小球 M4~M6，互不共享）。射程先钳到标定区间 `[minRange, maxRange]`，然后 `cot α = cotSlope·R + cotIntercept` 得物理仰角，按 M3/M6 的 `(pos, α)` 标定点分段线性插值得到俯仰舵机位置（越界取端点），最后按 `pitchQuantStep` 量化；飞轮转速由 `speed = speedSlope·R + speedIntercept` 算出并钳到 `[0, speedMax]`。
+仰角是连续量：每颗球 3 个模型（大球 M1~M3 / 小球 M4~M6，互不共享）。射程先钳到标定区间 `[minRange, maxRange]`，然后 `cot α = cotSlope·R + cotIntercept` 得物理仰角，按 M3/M6 的 `(pos, α)` 标定点分段线性插值得到俯仰舵机位置（越界取端点），最后按 `pitchQuantStep` 量化；飞轮转速由 `speed = sqrt(speedSlope·R² + speedIntercept)` 算出并钳到 `[0, speedMax]`。
 每个Shooter内部解算完成后，向上传给Turret，Turret根据计算结果更新目标参数。BOTH 模式平转角度取两炮台到各自球门端点方向的劣角平分线（用两个单位向量的向量和求解 `atan2(Σsin, Σcos)`，而非算术平均，避免目标在 ±π 两侧时平均到相反方向）；BIG/SMALL 直接取对应炮台到球门点的平转角。夹角超过 maxShooterYawSpread（默认 90°）时单位向量和退化（`atan2(0,0)=0`），直接判不可行并保持上一帧平转目标；BOTH 的射程射线背向球门面或近乎平行（`|cos φ| ≤ 1e-6` 或 `d ≤ 0`）同样判不可行，不改用点距离。若平转角超出 ±yawRange，则维持当前发射/预载的转速与俯仰、始终不释放扳机，直到强制释放或平转角恢复可行；其余参数各自设置。若计算得到的飞轮速度超过对应的 speedMax，将其设为 speedMax。被模式屏蔽的一侧始终走预载（解算仰角、`min(速度, preSpeedMax)`），扳机恒关（含 GP2.RB 强制释放）。
 
 平转目标在 ±yawRange 两端可能出现同一朝向的两种 ±π 表示（如 +π−ε ↔ −π+ε）。YawController 对此做折返抑制：折算后的最短角差不超过 yawSeamHysteresis（默认 0.1 rad ≈5.7°）时保持上一帧目标，避免正后方附近逐帧整圈反转；超过该窗口的目标变更仍按硬限位下的唯一路径绕行。保持旧目标期间，"真实期望方向与保持目标的物理角差"计入到位判据（不超过 onTargetTolerance 才允许自动释放扳机），避免带偏发射。

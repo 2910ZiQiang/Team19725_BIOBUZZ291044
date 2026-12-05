@@ -37,7 +37,7 @@
   - `pitchSettleTime`: 俯仰目标变更后视为到位的近似时间（秒）
   - 自动瞄准共 6 个模型，大球 M1~M3 / 小球 M4~M6，参数与标定表完全分开：
     - `pitchCot`（M1/M4）：`cot α = cotSlope·R + cotIntercept`，含 `minRange` / `maxRange`
-    - `speedModel`（M2/M5）：`speed = speedSlope·R + speedIntercept`，含 `minRange` / `maxRange`
+    - `speedModel`（M2/M5）：`speed² = speedSlope·R² + speedIntercept`（`speed = sqrt(...)`），含 `minRange` / `maxRange`
     - `pitchInterp`（M3/M6）：`pitchPosPoints[]`（升序）/ `pitchDegPoints[]`，α↔舵机位置分段线性插值
   - `pitchQuantStep`: 俯仰目标量化步长（默认 0.005），避免射程噪声逐帧重置俯仰到位计时
   - `preSpeedMax`: 预载最大转速
