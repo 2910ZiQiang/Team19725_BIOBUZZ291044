@@ -85,6 +85,14 @@ public class Turret {
      */
     public static double maxShooterYawSpread = Math.PI / 2;
 
+    /**
+     * 位于不可发射区（{@link HypParams#NoShootArea}）时的预载飞轮转速 (tick/s)。
+     *
+     * <p>该区域禁止发射，但飞轮仍需保持转动以缩短离开后重新出球的准备时间；
+     * 与射程解算值无关，始终按该值预载（下发时再按各发射器 {@code speedMax} 钳制）。
+     */
+    public static int noShootPreSpeed = 1200;
+
     // ==================== 器件名 ====================
 
     private static final String BIG_MOTOR = "shooterBig";
@@ -247,10 +255,11 @@ public class Turret {
      *   <li>平转超限 → 保持上一帧速度与仰角，期间不自动释放扳机；</li>
      *   <li>{@code allowFire} → 采用解算速度与仰角，机构与平转均到位即释放扳机，
  *       并至少连续释放 {@link #fireHoldTime} 秒（吸收就绪状态的逐帧抖动）；</li>
-     *   <li>否则 → 预载：预载关闭时速度 0、仰角取最高档；位于不可发射区（
-     *       {@link HypParams#NoShootArea}）时速度 0、仰角取最低位；其余情况<b>一律采用解算结果</b>，
-     *       只把转速限制到 {@link Shooter.Params#preSpeedMax}。预载与发射必须共用同一个俯仰姿态，
-     *       否则每次扣扳机都要重等 {@link Shooter.Params#pitchSettleTime}，且舵机在按下/松开间来回摆动。</li>
+     *   <li>否则 → 预载：<b>开关只控制飞轮转速</b>（关闭时转速 0）；平转与仰角始终按解算结果预载。
+     *       位于不可发射区（{@link HypParams#NoShootArea}）时转速为 {@link #noShootPreSpeed}（关闭时 0）、
+     *       仰角取最低位；其余情况转速限制到 {@link Shooter.Params#preSpeedMax}、仰角恒为解算值。
+     *       仰角不随开关变化，避免每次扣扳机都要重等 {@link Shooter.Params#pitchSettleTime}，
+     *       也避免舵机随开关来回摆动。</li>
      * </ul>
      *
      * @param allowFire        是否允许发射（否则按预载规则驱动机构）
@@ -762,23 +771,25 @@ public class Turret {
     }
 
     /**
-     * 预载目标：关闭 → 0 速 + 最高位；不可发射区 → 0 速 + 最低位；否则<b>限速</b> − 解算仰角不变。
+     * 预载目标：<b>预载开关只控制飞轮转速，平转与仰角始终按解算结果预载</b>。
      *
-     * <p>预载与发射的俯仰姿态必须一致：{@code sol.speed} 超过 {@code preSpeedMax} 时只钳制<b>转速</b>，
-     * 不能改仰角。旧实现此时返回 {@code getMaxPitch()}，使"按 A 的瞬间"俯仰目标跳变 →
-     * {@code pitchCommandTime} 重置 → 需再等 {@code pitchSettleTime}（0.25 s）才可能发射；
-     * 松开 A 又摆回最高档，下一次再等一遍，A 键抖动时反复触发。
-     * 最高/最低档只保留给"预载关闭 / 禁射区"两个安全姿态。
+     * <ul>
+     *   <li>不可发射区：转速 = {@link #noShootPreSpeed}（关闭时 0），仰角取最低位；</li>
+     *   <li>其余：转速 = min({@code sol.speed}, {@code preSpeedMax})（关闭时 0），仰角恒为 {@code sol.pitch}。</li>
+     * </ul>
+     *
+     * <p>仰角不随开关变化，保证预载与发射共用同一个俯仰姿态：按下发射键时目标不跳变，
+     * 无需重等 {@link Shooter.Params#pitchSettleTime}，舵机也不会随开关来回摆动。
+     * 平转目标同样始终由 {@code autoYawTarget} 驱动，与本开关无关。
      */
     private Target preloadFor(Shooter shooter, Shooter.ShotSolution sol, boolean preloadEnabled) {
-        if (!preloadEnabled) {
-            return new Target(0, shooter.getMaxPitch());
-        }
         if (autoInNoShootArea) {
-            return new Target(0, shooter.getMinPitch());
+            int speed = preloadEnabled ? noShootPreSpeed : 0;
+            return new Target(speed, shooter.getMinPitch());
         }
         int preSpeedMax = shooter.getParams().preSpeedMax;
-        return new Target(Math.min(sol.speed, preSpeedMax), sol.pitch);
+        int speed = preloadEnabled ? Math.min(sol.speed, preSpeedMax) : 0;
+        return new Target(speed, sol.pitch);
     }
 
     /** 停止炮台：平转停止输出，两个发射器停转并关闭扳机 */

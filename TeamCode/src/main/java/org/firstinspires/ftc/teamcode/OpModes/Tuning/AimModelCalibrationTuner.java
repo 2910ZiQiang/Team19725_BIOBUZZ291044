@@ -345,8 +345,8 @@ public class AimModelCalibrationTuner extends LinearOpMode {
                     turret.shooterSmall.getBusVoltage(), turret.shooterSmall.getCalculator().isSettled(),
                     turret.shooterSmall.getTargetSpeed());
 
-            // ---- 送球联动：扳机释放 → 强制供球，其余时间由 GP1 LB/RB 控制（与 FullTest 一致）----
-            if (triggerBig) {
+            // ---- 送球联动：任一扳机释放 → 强制供球，其余时间由 GP1 LB/RB 控制（与 FullTest 一致）----
+            if (triggerBig || triggerSmall) {
                 sweeper.setGiveBall();
             } else if (gamepad1.left_bumper) {
                 sweeper.setEat();
