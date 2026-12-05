@@ -227,6 +227,11 @@ public class FlywheelRun extends LinearOpMode {
         telemetry.addData("inertiaTauP", estimator.tauP);
         telemetry.addData("inertiaConf", estimator.confidence);
         telemetry.addData("inertiaN", estimator.okCount);
+        // 路线与 β：实战中加了滑行段才走 coast-pair，否则是 physics（单段退化时的物理约束解）。
+        // β = a1 − G·ke 是纯机械阻尼，正常 0.09~0.21；若长期贴 0 或超 0.45 说明机械有变。
+        telemetry.addData("inertiaRoute", estimator.fromCoastPair ? "coastPair"
+                : (estimator.fromPhysics ? "physics" : "segStat"));
+        telemetry.addData("inertiaBeta", estimator.betaOut);
     }
 
     private static int clampVelocity(int velocity) {
