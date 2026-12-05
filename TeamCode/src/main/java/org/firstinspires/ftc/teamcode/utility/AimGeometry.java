@@ -35,6 +35,26 @@ public final class AimGeometry {
                 goalPose.position.y - shooterPos.getY());
     }
 
+    /**
+     * 从 {@code from} 沿场地朝向 {@code fieldHeading} 射出，到直线 {@code x = lineX} 的距离。
+     *
+     * <p>用于共同瞄准模式：炮台实际指向与球门前沿（沿 y 轴的直线 {@code x = goal.x}）的交点距离。
+     * 例：垂直距离 20 in、指向与前沿夹角 30°（与法线夹角 60°）时结果为 40 in。
+     *
+     * @return 沿射线的正距离；射线背向该直线或几乎平行（|cos| ≤ 1e-6）时返回 NaN
+     */
+    public static double rangeAlongRayToX(Vector2D from, double fieldHeading, double lineX) {
+        double cos = Math.cos(fieldHeading);
+        if (!(Math.abs(cos) > 1e-6)) {
+            return Double.NaN;
+        }
+        double t = (lineX - from.getX()) / cos;
+        if (!(t > 0) || !Double.isFinite(t)) {
+            return Double.NaN;
+        }
+        return t;
+    }
+
     /** @return 球门在车体相对坐标系中的方位角，归一化到 (-π, π] */
     public static double bodyYaw(Pose2d pose, Vector2D shooterPos, Pose2d goalPose) {
         return Vector2D.normalizeAngle(

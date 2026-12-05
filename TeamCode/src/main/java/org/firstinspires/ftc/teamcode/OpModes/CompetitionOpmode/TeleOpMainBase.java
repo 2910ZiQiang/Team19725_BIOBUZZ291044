@@ -16,9 +16,13 @@ import org.firstinspires.ftc.teamcode.Controllers.Turret.Turret;
 import org.firstinspires.ftc.teamcode.Parameter.HypParams;
 import org.firstinspires.ftc.teamcode.Parameter.TeamColor;
 import org.firstinspires.ftc.teamcode.Processors.RobotPosition.RobotPosition;
+import org.firstinspires.ftc.teamcode.Processors.VisionLocalizer.MT1Localizer;
 import org.firstinspires.ftc.teamcode.RoadRunner.Drawing;
 import org.firstinspires.ftc.teamcode.utility.ActionRunner;
 import org.firstinspires.ftc.teamcode.utility.RobotStateStore;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * 比赛主程序（TeleOp）的公共骨架：底盘 + 吃球 + 炮台（自动瞄准 / 手动瞄准）。
@@ -31,7 +35,8 @@ import org.firstinspires.ftc.teamcode.utility.RobotStateStore;
  *   <li>左摇杆 → 底盘平移；右摇杆 X → 底盘旋转</li>
  *   <li>LT / RT → 按住时车头指向由该扳机选择的球门（颜色映射与副控球门选择一致，
  *       见 {@link #chassisAimGoal(boolean)}），松开恢复常规驾驶；<b>不改写炮台球门</b></li>
- *   <li>X → 切换无头模式；A → 重置定位到本方 ResetPose</li>
+ *   <li>X → 切换无头模式；A（按住） → 底盘静止并采集视觉位姿，松开后用位姿均值重设定位
+ *       （期间无有效视觉帧时回退到本方 ResetPose）</li>
  *   <li>LB → 吃球；RB → 吐出</li>
  * </ul>
  *
@@ -41,7 +46,8 @@ import org.firstinspires.ftc.teamcode.utility.RobotStateStore;
  *   <li>Y（按下） → 切换预载开关（仅自动瞄准生效）</li>
  *   <li>LT / RT（按住） → 手动选择球门：红方 LT = AudienceDown、RT = AudienceUp，
  *       蓝方相反；MT1 非 MIDDLE 读数优先，无有效读数时保持本选择</li>
- *   <li>自动瞄准：A（按住） → 允许发射，同时持续刹车并停住底盘；RB → 强制释放两个扳机</li>
+ *   <li>自动瞄准：LB（按下） → 循环瞄准模式 共同 → 大球 → 小球（默认共同）；
+ *       A（按住） → 允许发射，同时持续刹车并停住底盘；RB → 强制释放两个扳机</li>
  *   <li>X（按下） → 循环手动平转模式 RELATIVE → ABSOLUTE → GOAL（仅手动瞄准生效）</li>
  *   <li>手动瞄准：左摇杆 Y → 小球仰角<b>速率</b>，右摇杆 Y → 大球仰角<b>速率</b>（回中即停在当前角度）；
  *       左摇杆 X → 平转角速度（回中停在当前角度）；十字键 上/下 → 大球转速步进，
@@ -73,9 +79,9 @@ public abstract class TeleOpMainBase extends LinearOpMode {
 
     // ==================== 部件 ====================
 
-    private Chassis chassis;
+    protected Chassis chassis;
     private Sweeper sweeper;
-    private Turret turret;
+    protected Turret turret;
     private ActionRunner actionRunner;
 
     private final TeamColor teamColor;
@@ -102,6 +108,17 @@ public abstract class TeleOpMainBase extends LinearOpMode {
     private boolean autoAim = false;
     /** 预载开关，仅自动瞄准生效；Y 切换 */
     private boolean preloadEnabled = true;
+    /** 上一帧 GP2 LB 是否按住，用于识别按下边沿（自动瞄准时循环瞄准模式） */
+    private boolean prevLeftBumper = false;
+
+    // ==================== 复位键运行时状态 ====================
+
+    /** 复位键（P1 A）按住期间采集的有效视觉位姿；松开时取均值重设定位 */
+    private final List<Pose2d> resetSamples = new ArrayList<>();
+    /** 上一帧复位键是否按住，用于识别新一轮按住并清空样本 */
+    private boolean prevResetHeld = false;
+    /** 采样上限（超出丢最旧），避免长时间按住时样本无界增长 */
+    private static final int resetSampleLimit = 1000;
     /**
      * 扳机"已武装"：切模式后必须先松开 A 再按下，才允许发射。
      *
@@ -142,6 +159,15 @@ public abstract class TeleOpMainBase extends LinearOpMode {
         return aimGoal(leftTrigger);
     }
 
+    /**
+     * 启动后、进入主循环前的一次性初始化钩子（默认空实现）。
+     *
+     * <p>子类可在此执行视觉位姿校准、炮台就地零位等操作；方法返回后立即进入正常
+     * TeleOp 主循环。校准期间应保持底盘静止。可能因 {@code sleep} 抛中断异常。
+     */
+    protected void onStartCalibration() throws InterruptedException {
+    }
+
     @Override
     public void runOpMode() throws InterruptedException {
         telemetry = new MultipleTelemetry(telemetry, FtcDashboard.getInstance().getTelemetry());
@@ -166,7 +192,7 @@ public abstract class TeleOpMainBase extends LinearOpMode {
         telemetry.addData("Right Stick X", "Chassis Rotation (disabled while aiming)");
         telemetry.addData("Left / Right Trigger", "Aim goal selected by LT / RT (hold)");
         telemetry.addData("X", "Toggle No-Head Mode");
-        telemetry.addData("A", "Reset Pose to " + (teamColor == TeamColor.BLUE ? "Blue" : "Red") + " ResetPose");
+        telemetry.addData("A", "Hold: freeze + sample vision; release: reset to mean pose (fallback ResetPose)");
         telemetry.addData("Left Bumper", "Sweeper Eat");
         telemetry.addData("Right Bumper", "Sweeper Output");
         telemetry.addData("P1: B", "Reset ball count");
@@ -176,6 +202,8 @@ public abstract class TeleOpMainBase extends LinearOpMode {
         telemetry.addData("P2: LT / RT", "Manual goal: Down / Up (RED), Up / Down (BLUE)");
         telemetry.addData("Auto: A", "Fire + Brake (hold)");
         telemetry.addData("Auto: RB", "Force release BOTH triggers");
+        telemetry.addData("Auto: LB", "Cycle aim mode: BOTH (default) / BIG / SMALL");
+        telemetry.addData("Goal half width", "%.1f in", HypParams.GoalHalfWidthIn);
         telemetry.addData("Manual: Sticks", "LstickY small pitch rate | RstickY big pitch rate | LstickX yaw rate");
         telemetry.addData("Manual: X", "Cycle yaw mode REL / ABS / GOAL");
         telemetry.addData("Manual: Dpad", "U/D big speed | L/R small speed");
@@ -204,6 +232,9 @@ public abstract class TeleOpMainBase extends LinearOpMode {
 
         waitForStart();
 
+        // 子类可在此做一次启动校准（视觉均值 / 炮台零位），默认空
+        onStartCalibration();
+
         while (opModeIsActive()) {
             // ======== 球门选择：操作手手动指定（MT1 非 MIDDLE 读数优先级更高） ========
             // 放在 update() 之前：update() 会用本帧 MT1 的非 MIDDLE 观测覆盖手动选择；
@@ -222,6 +253,25 @@ public abstract class TeleOpMainBase extends LinearOpMode {
             // sweeper.update()，因此本帧采样使用上一帧的指令方向，滞后 1 帧（20 ms）。
 
             RobotPosition.getInstance().update();
+
+            // ======== 复位键（P1 A）：按住静止并采集视觉位姿，松开应用均值 ========
+            // stop 只登记请求，零速与刹车由随后的 chassis.update() 下发；
+            // 采样使用本帧 update() 后的最新 MT1 位姿，可用判据与全仓视觉一致。
+            boolean resetHeld = gamepad1.a;
+            if (resetHeld) {
+                if (!prevResetHeld) {
+                    resetSamples.clear();   // 新一轮按住：丢弃上次残留
+                }
+                chassis.stop(true);
+                MT1Localizer mt1 = RobotPosition.getInstance().getFusionLocalizer().getMT1();
+                if (mt1.isValid() && mt1.isHiveEstimated() && !mt1.isEkfUpdateRejected()) {
+                    if (resetSamples.size() >= resetSampleLimit) {
+                        resetSamples.remove(0);
+                    }
+                    resetSamples.add(mt1.getPose());
+                }
+            }
+            prevResetHeld = resetHeld;
 
             // ======== P1：底盘 ========
             // 自动瞄准按住 A 时持续刹车：stop 只登记请求，硬件统一下发在 chassis.update() 内；
@@ -242,9 +292,12 @@ public abstract class TeleOpMainBase extends LinearOpMode {
             }
 
             if (gamepad1.aWasReleased()) {
-                Pose2d resetPose = (teamColor == TeamColor.BLUE) ?
-                        HypParams.ResetPoseBlue : HypParams.ResetPoseRed;
+                // 有采集到的有效视觉位姿 → 用均值重设定位；否则回退到本方 ResetPose
+                Pose2d resetPose = resetSamples.isEmpty()
+                        ? ((teamColor == TeamColor.BLUE) ? HypParams.ResetPoseBlue : HypParams.ResetPoseRed)
+                        : computeMeanPose(resetSamples);
                 RobotPosition.getInstance().ResetPoseTo(resetPose);
+                resetSamples.clear();
             }
 
             // ======== P1：吃球 ========
@@ -263,6 +316,11 @@ public abstract class TeleOpMainBase extends LinearOpMode {
                     lastPitchTime = 0;
                 }
             }
+            // 自动瞄准时 GP2 LB 循环切换瞄准模式：BOTH → BIG → SMALL（默认 BOTH）
+            if (autoAim && gamepad2.left_bumper && !prevLeftBumper) {
+                turret.cycleAimMode();
+            }
+            prevLeftBumper = gamepad2.left_bumper;
             // A 松开过一次才重新武装：启动时与每次切模式后都要求重按
             if (!gamepad2.a) {
                 fireArmed = true;
@@ -326,6 +384,8 @@ public abstract class TeleOpMainBase extends LinearOpMode {
             telemetry.addData("Aim mode", autoAim ? "AUTO" : "MANUAL");
             if (autoAim) {
                 telemetry.addData("Preload", preloadEnabled ? "ON" : "OFF");
+                telemetry.addData("Auto aim mode", turret.getAimMode());
+                telemetry.addData("Auto aim mode effective", turret.getEffectiveAimMode());
             }
             // 车头与炮台共用的球门（单一来源，便于操作手确认"打的是哪一个门"）
             Pose2d sharedGoal = RobotPosition.getInstance().getGoalPose();
@@ -341,6 +401,7 @@ public abstract class TeleOpMainBase extends LinearOpMode {
             telemetry.addData("Pose X", "%.2f in", RobotPosition.getInstance().getX());
             telemetry.addData("Pose Y", "%.2f in", RobotPosition.getInstance().getY());
             telemetry.addData("Pose Theta", "%.2f deg", Math.toDegrees(RobotPosition.getInstance().getTheta()));
+            telemetry.addData("Reset vision samples", resetSamples.size());
 
             chassis.telemetry();
             sweeper.setTelemetry();
@@ -371,6 +432,28 @@ public abstract class TeleOpMainBase extends LinearOpMode {
         sweeper.setStop();
         sweeper.update();
         turret.stop();
+    }
+
+    /**
+     * 视觉位姿均值：位置取算术平均，朝向取圆周平均（atan2(Σsin, Σcos)），避免 ±π 跨界错误。
+     *
+     * @param samples 非空的有效视觉位姿列表
+     * @return 均值位姿
+     */
+    private static Pose2d computeMeanPose(List<Pose2d> samples) {
+        double sumX = 0;
+        double sumY = 0;
+        double sumSin = 0;
+        double sumCos = 0;
+        for (Pose2d p : samples) {
+            sumX += p.position.x;
+            sumY += p.position.y;
+            double heading = p.heading.toDouble();
+            sumSin += Math.sin(heading);
+            sumCos += Math.cos(heading);
+        }
+        int n = samples.size();
+        return new Pose2d(sumX / n, sumY / n, Math.atan2(sumSin, sumCos));
     }
 
     /**

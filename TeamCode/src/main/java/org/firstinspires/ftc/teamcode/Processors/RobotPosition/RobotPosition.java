@@ -34,6 +34,15 @@ public class RobotPosition {
     private AdaptiveEKFLocalizer fusionLocalizer;
 
     /**
+     * 本局启动的 Limelight 实例。
+     * 用于在下一局 {@link #RobotPositioninit} 时停掉上一局遗留的轮询线程——
+     * 每局都会 {@code new Limelight3A} 并 {@code start()}，若不停旧实例，
+     * 新旧两个轮询会话会同时连同一台设备，导致设备侧连接挂死
+     * （现象：视觉冻结、换 OpMode 仍不恢复，需重新插拔 Limelight 才恢复）。
+     */
+    private Limelight3A limelight;
+
+    /**
      * HIVE 状态跟踪值：MT1 有观测时更新为观测值，无观测 / 解算被拒时保持上一状态。
      * 初值取 MIDDLE（HIVE 水平），跟踪值不会为 {@link MT1Localizer.HiveState#UNKNOWN}。
      */
@@ -127,6 +136,17 @@ public class RobotPosition {
     public static RobotPosition RobotPositioninit(HardwareMap hardwareMap, Pose2d initpose,
                                                   TeamColor teamColor) {
 
+        // 先停掉上一局遗留的 Limelight 轮询线程（详见 limelight 字段注释）：
+        // 防止多个 Limelight3A 轮询会话叠加把设备连接挂死。
+        if (instance != null && instance.limelight != null) {
+            try {
+                instance.limelight.stop();
+            } catch (RuntimeException ignored) {
+                // 旧实例可能已随上一局 hardwareMap 关闭，忽略
+            }
+            instance.limelight = null;
+        }
+
         instance=new RobotPosition();
         instance.hardwareMap = hardwareMap;
 
@@ -144,6 +164,7 @@ public class RobotPosition {
         // 队伍颜色决定 Limelight pipeline（红 0 / 蓝 1），由 MT1Localizer 按颜色切换。
         Limelight3A limelight = hardwareMap.get(Limelight3A.class, "limelight");
         limelight.start();
+        instance.limelight = limelight;
         instance.fusionLocalizer = new AdaptiveEKFLocalizer(
                 hardwareMap, limelight, "imu", instance.currentPose, false, teamColor);
 

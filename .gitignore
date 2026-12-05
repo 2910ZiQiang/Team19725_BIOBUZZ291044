@@ -112,3 +112,28 @@ __pycache__/
 /make_ppt.py
 /pptkit.py
 
+# 2026-12-05：飞轮掉速数据集的解析/出图/压缩/标注流水线与交付包，仅保留本地
+# 交付包内含 122 MB 原始 CSV + 114 张 PNG，解压 137 MB、zip 22 MB，不入库
+/tools/tuning/export/
+/tools/tuning/diag/
+/tools/tuning/out/
+
+# 2026-12-05：连发(burst)研究、精度笔记配图、PDF/docx 排版辅助脚本，一次性分析用
+/tools/_*.py
+/tools/tuning/burst_*.py
+/tools/tuning/probe_burst.py
+/tools/tuning/real_*.py
+/tools/tuning/plot_precision_note.py
+
+# 2026-12-05：文档成品只留《飞轮控制系统演化工程笔记》一份入库，
+# 其余 docx/pdf 与配图目录均为本地生成物（源 .md 亦已在上方忽略）
+/doc/*.docx
+/doc/*.pdf
+/doc/figs_precision/
+!/doc/飞轮控制系统演化工程笔记.docx
+!/doc/飞轮控制系统演化工程笔记.pdf
+
+# 2026-12-05：飞轮掉速判据集、校验工具与派生文档仅保留本地，不入库
+/_flywheel/
+/_dbg*.py
+/_recon*.py

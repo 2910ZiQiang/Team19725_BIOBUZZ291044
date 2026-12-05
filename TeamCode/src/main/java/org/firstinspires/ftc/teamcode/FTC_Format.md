@@ -429,6 +429,68 @@ Init 同样遵循层层嵌套的对象结构，先创建下属对象，再初始
 9. 非每帧函数也遵循嵌套结构，但不要求每帧调用；
 10. 工具类不接触硬件
 
+### 9. 飞轮遥测规范
+
+飞轮（大小球发射机构）的转速是赛后复盘、掉速分析与 `tools/tuning/` 下整定脚本的唯一数据来源。
+凡是含飞轮的 OpMode（主程序、自动程序、测试程序、标定程序）**必须每帧上报飞轮遥测**，
+否则 Dashboard 飞轮看板与掉速分析拿不到数据。
+
+#### 9.1 上报入口
+
+- 含 `Turret` 字段的程序：在每帧 `telemetry.update()` **之前**调用 `turret.setTelemetry()`。
+  该方法内部按嵌套结构依次调用 `yawController.setTelemetry()`、
+  `shooterBig.setTelemetry()`、`shooterSmall.setTelemetry()`，不要绕过它直接调 `Shooter`。
+- 自动程序同样要上报（自动阶段同样会掉速，是最重要的复盘数据）。
+- 只有炮台局部变量的测试基类（如 `ActionTestBase`）：构造后调用 `publishTurretTelemetry(turret)`
+  登记，由基类主循环每帧代为调用。
+- 自建模拟程序（如 `FlywheelDashTestOpMode`）按 9.3 的测试程序口径自行 `addData`。
+
+#### 9.2 必需 caption（`<device>` = 电机设备名，即 `shooterBig` / `shooterSmall`）
+
+| caption | 含义 | 格式 |
+| --- | --- | --- |
+| `<device> speed target (tick/s)` | 目标转速 | 整数 |
+| `<device> speed current (tick/s)` | 当前转速（滤波后） | `%.0f` |
+| `<device> power` | 实际下发占空比（已限幅） | `%.4f` |
+| `<device> duty kS` | 占空比分解：静摩擦补偿项 | `%.4f` |
+| `<device> duty FF` | 占空比分解：速度前馈项 | `%.4f` |
+| `<device> duty P` | 占空比分解：比例项 | `%.4f` |
+| `<device> duty I` | 占空比分解：积分项 | `%.4f` |
+| `<device> pitch` | 目标俯仰角 | `%.3f` |
+| `<device> trigger released` | 推球机构是否释放 | boolean |
+| `<device> ready` | 是否可发射（转速到位且俯仰到位） | boolean |
+
+四项 `duty` 之和等于**限幅前**的计算输出，`power` 是限幅后的实际下发值；
+两者不一致说明本帧被 `dutyMin/dutyMax` 截断，复盘时应以 `power` 为准、以四项之和判断控制器是否饱和。
+Dashboard 飞轮看板用这四条反算「前馈 + PID」的组成曲线。
+
+#### 9.3 测试程序口径
+
+台架测试程序（`FlywheelTest`、`FlywheelDashTestOpMode` 等只跑一个电机、没有 `Turret` 的场景）
+使用简化 caption，Dashboard 看板同样能识别：
+
+| caption | 含义 |
+| --- | --- |
+| `Big target (tick/s)` / `Small target (tick/s)` | 大/小球目标转速 |
+| `Big current (tick/s)` / `Small current (tick/s)` | 大/小球当前转速 |
+| `Big power` / `Small power` | 大/小球占空比 |
+
+单电机台架程序（`FlywheelRun`）使用扁平 caption，并**必须**先发 `flywheel side`：
+
+| caption | 含义 |
+| --- | --- |
+| `flywheel side` | `BIG` / `SMALL`，指明下面这些扁平键属于哪一侧 |
+| `target` / `velocity` / `duty` | 目标 / 当前 / 占空比 |
+| `pTerm` / `iTerm` / `ffTerm` | 占空比分解（前馈 + PID） |
+
+#### 9.4 注意
+
+- caption 必须以设备名开头，大小球两个实例同名会互相覆盖（Dashboard 以 caption 为键）。
+- 详细研究量（误差、tauV、母线电压、电流等）放在 `Shooter.telemetryDetailed` 开关之后，
+  默认关闭以免 telemetry 包过大；但 9.2 表中的十项**始终上报**。
+- 选择性发帧（为省带宽隔帧发）允许，Dashboard 会跳过缺失的帧而不是画 0；
+  但飞轮目标与当前**必须同帧成对出现**，只发一个会让曲线出现虚假跳变。
+
 ## 组织规范
 
 多个ftc功能应当按照特定的顺序组织实现：

@@ -51,7 +51,7 @@ import org.firstinspires.ftc.teamcode.utility.Shooter.FlywheelParams;
 public class PrototypeShooter {
 
     /** 默认电机名 */
-    private static final String DEFAULT_MOTOR_NAME = "shooter";
+    public static String DEFAULT_MOTOR_NAME = "shooter";
 
     public DcMotorEx motor;
 

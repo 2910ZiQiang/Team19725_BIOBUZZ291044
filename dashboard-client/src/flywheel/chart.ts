@@ -41,7 +41,11 @@ function niceNum(range: number, round: boolean): number {
   return niceFraction * 10 ** exponent;
 }
 
-export function getAxisScaling(min: number, max: number, maxTicks: number): ChartAxis {
+export function getAxisScaling(
+  min: number,
+  max: number,
+  maxTicks: number,
+): ChartAxis {
   const span = max - min > 0 ? max - min : 1;
   const range = niceNum(span, false);
   const tickSpacing = niceNum(range / Math.max(1, maxTicks - 1), true);
@@ -64,7 +68,10 @@ export function formatTicks(tickValue: number, ticks: number[]): string {
   if (delta === 0 || !Number.isFinite(delta)) {
     return tickValue.toFixed(0);
   }
-  const numDecimal = Math.max(Math.min(-Math.floor(Math.log10(Math.abs(delta))), 20), 0);
+  const numDecimal = Math.max(
+    Math.min(-Math.floor(Math.log10(Math.abs(delta))), 20),
+    0,
+  );
   return tickValue.toFixed(numDecimal);
 }
 
@@ -77,7 +84,13 @@ function getTickValues(axis: ChartAxis): number[] {
   return values;
 }
 
-export function scale(value: number, fromLow: number, fromHigh: number, toLow: number, toHigh: number): number {
+export function scale(
+  value: number,
+  fromLow: number,
+  fromHigh: number,
+  toLow: number,
+  toHigh: number,
+): number {
   const fraction = (toHigh - toLow) / (fromHigh - fromLow);
   return toLow + fraction * (value - fromLow);
 }
@@ -96,6 +109,8 @@ export type ChartReferenceLine = {
   color: string;
   label?: string;
   dashed?: boolean;
+  /** side of the plot the label sits on (default right; the legend lives there) */
+  labelAt?: 'left' | 'right';
 };
 
 export type ChartSpan = {
@@ -111,6 +126,13 @@ export type ChartStyle = {
   padding?: number;
   maxTicks?: number;
   lineWidth?: number;
+  /**
+   * Opaque plate drawn behind the reference-line labels. Several labels sit on
+   * top of dashed lines and curves of their own colour (the duty peaks of a
+   * burst all land near 1.0), and the digits become unreadable where the dashes
+   * run through them; the plate cuts the background out from under the text.
+   */
+  backdrop?: string;
 };
 
 export type ChartOptions = {
@@ -270,8 +292,12 @@ function drawLegend(
   const keyLength = 16;
   const keyGap = 6;
   const itemGap = 12;
-  const widths = items.map((item) => keyLength + keyGap + ctx.measureText(item.name).width);
-  const totalWidth = widths.reduce((sum, width) => sum + width, 0) + itemGap * (items.length - 1);
+  const widths = items.map(
+    (item) => keyLength + keyGap + ctx.measureText(item.name).width,
+  );
+  const totalWidth =
+    widths.reduce((sum, width) => sum + width, 0) +
+    itemGap * (items.length - 1);
   let cursor = plotRight - totalWidth;
   items.forEach((item, index) => {
     ctx.strokeStyle = item.color;
@@ -287,7 +313,10 @@ function drawLegend(
   });
 }
 
-export function drawChart(canvas: HTMLCanvasElement, options: ChartOptions): void {
+export function drawChart(
+  canvas: HTMLCanvasElement,
+  options: ChartOptions,
+): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) {
     return;
@@ -319,11 +348,18 @@ export function drawChart(canvas: HTMLCanvasElement, options: ChartOptions): voi
   ctx.textBaseline = 'middle';
 
   const xMin = Number.isFinite(options.xMin) ? options.xMin : 0;
-  const xMax = Number.isFinite(options.xMax) && options.xMax > xMin ? options.xMax : xMin + 1;
+  const xMax =
+    Number.isFinite(options.xMax) && options.xMax > xMin
+      ? options.xMax
+      : xMin + 1;
 
   // ---- y range -----------------------------------------------------------
-  let yLow = Number.isFinite(options.yMin ?? Number.NaN) ? (options.yMin as number) : Number.NaN;
-  let yHigh = Number.isFinite(options.yMax ?? Number.NaN) ? (options.yMax as number) : Number.NaN;
+  let yLow = Number.isFinite(options.yMin ?? Number.NaN)
+    ? (options.yMin as number)
+    : Number.NaN;
+  let yHigh = Number.isFinite(options.yMax ?? Number.NaN)
+    ? (options.yMax as number)
+    : Number.NaN;
   if (!Number.isFinite(yLow) || !Number.isFinite(yHigh)) {
     let low = Number.POSITIVE_INFINITY;
     let high = Number.NEGATIVE_INFINITY;
@@ -359,18 +395,37 @@ export function drawChart(canvas: HTMLCanvasElement, options: ChartOptions): voi
     yHigh = yLow + 1;
   }
 
-  const yAxis = getAxisScaling(yLow, yHigh, maxTicks);
+  const fixedY =
+    Number.isFinite(options.yMin ?? Number.NaN) &&
+    Number.isFinite(options.yMax ?? Number.NaN);
+  let yAxis = getAxisScaling(yLow, yHigh, maxTicks);
+  if (fixedY && yHigh > yLow) {
+    // an explicit window (e.g. the duty chart's -0.4 ... 1.2) is honoured
+    // exactly instead of being widened to nice bounds, and the ticks are spread
+    // evenly across it so both ends carry a label
+    const steps = Math.max(1, maxTicks - 1);
+    yAxis = {
+      min: yLow,
+      max: yHigh,
+      spacing: (yHigh - yLow) / steps,
+    };
+  }
   const yTickValues = getTickValues(yAxis);
-  const yTickLabels = yTickValues.map((value) => formatTicks(value, yTickValues));
+  const yTickLabels = yTickValues.map((value) =>
+    formatTicks(value, yTickValues),
+  );
 
   let yLabelWidth = 0;
   for (const label of yTickLabels) {
     yLabelWidth = Math.max(yLabelWidth, ctx.measureText(label).width);
   }
 
-  const annotations = (options.annotations ?? []).filter((line) => line.length > 0);
+  const annotations = (options.annotations ?? []).filter(
+    (line) => line.length > 0,
+  );
   const lineHeight = fontSize + 3;
-  const annotationsHeight = annotations.length > 0 ? annotations.length * lineHeight + 2 : 0;
+  const annotationsHeight =
+    annotations.length > 0 ? annotations.length * lineHeight + 2 : 0;
 
   const plotLeft = padding + yLabelWidth + 8;
   const plotTop = padding + annotationsHeight;
@@ -382,8 +437,10 @@ export function drawChart(canvas: HTMLCanvasElement, options: ChartOptions): voi
     return;
   }
 
-  const xScale = (value: number) => scale(value, xMin, xMax, plotLeft, plotRight);
-  const yScale = (value: number) => scale(value, yAxis.min, yAxis.max, plotBottom, plotTop);
+  const xScale = (value: number) =>
+    scale(value, xMin, xMax, plotLeft, plotRight);
+  const yScale = (value: number) =>
+    scale(value, yAxis.min, yAxis.max, plotBottom, plotTop);
 
   // ---- annotations and legend -------------------------------------------
   ctx.fillStyle = style.textColor;
@@ -392,7 +449,13 @@ export function drawChart(canvas: HTMLCanvasElement, options: ChartOptions): voi
     ctx.fillText(line, padding, padding + index * lineHeight + fontSize / 2);
   });
   if (options.legend !== false) {
-    drawLegend(ctx, options.series, plotRight, padding + fontSize / 2, fontSize);
+    drawLegend(
+      ctx,
+      options.series,
+      plotRight,
+      padding + fontSize / 2,
+      fontSize,
+    );
   }
 
   // ---- event spans -------------------------------------------------------
@@ -435,7 +498,9 @@ export function drawChart(canvas: HTMLCanvasElement, options: ChartOptions): voi
     ctx.fillText(yTickLabels[index], plotLeft - 6, yScale(value));
   });
 
-  const xTickFormat = options.xTickFormat ?? ((value: number) => `${((value - xMin) / 1000).toFixed(1)}`);
+  const xTickFormat =
+    options.xTickFormat ??
+    ((value: number) => `${((value - xMin) / 1000).toFixed(1)}`);
   for (let i = 0; i < xTickCount; i += 1) {
     if (i === 0) {
       ctx.textAlign = 'left';
@@ -450,6 +515,17 @@ export function drawChart(canvas: HTMLCanvasElement, options: ChartOptions): voi
   }
 
   // ---- reference lines ---------------------------------------------------
+  // Labels are collected first and placed afterwards: several lines can sit at
+  // (nearly) the same height -- a run of saturated duty peaks does exactly that
+  // -- and stacking them in drawing order used to let them overlap, because a
+  // nudge only knew about the single label drawn before it.
+  type PendingLabel = {
+    top: number;
+    label: string;
+    color: string;
+    onLeft: boolean;
+  };
+  const pending: PendingLabel[] = [];
   for (const line of options.refLines ?? []) {
     if (!Number.isFinite(line.y)) {
       continue;
@@ -470,12 +546,43 @@ export function drawChart(canvas: HTMLCanvasElement, options: ChartOptions): voi
     ctx.stroke();
     ctx.restore();
     if (line.label) {
-      ctx.fillStyle = line.color;
-      ctx.textAlign = 'right';
-      ctx.fillText(line.label, plotRight - 4, y - fontSize / 2 - 1);
+      pending.push({
+        top: y - fontSize / 2 - 1,
+        label: line.label,
+        color: line.color,
+        onLeft: line.labelAt === 'left',
+      });
     }
   }
 
+  // Each side is a column: sorted by height, pushed down one row whenever the
+  // next label would touch the previous one. A column that runs past the bottom
+  // is lifted back inside as a whole, so a label never spills out of the plot.
+  const minGap = fontSize + 3;
+  const columnTop = plotTop + fontSize / 2;
+  const columnBottom = plotBottom - fontSize / 2;
+  for (const onLeft of [true, false]) {
+    const column = pending
+      .filter((item) => item.onLeft === onLeft)
+      .sort((a, b) => a.top - b.top);
+    let previous = Number.NaN;
+    for (const item of column) {
+      item.top = Math.max(
+        item.top,
+        Number.isFinite(previous) ? previous + minGap : columnTop,
+      );
+      previous = item.top;
+    }
+    if (column.length > 0) {
+      const overflow = column[column.length - 1].top - columnBottom;
+      if (overflow > 0) {
+        const lift = Math.min(overflow, column[0].top - columnTop);
+        for (const item of column) {
+          item.top -= lift;
+        }
+      }
+    }
+  }
   // ---- series ------------------------------------------------------------
   ctx.save();
   ctx.beginPath();
@@ -486,13 +593,45 @@ export function drawChart(canvas: HTMLCanvasElement, options: ChartOptions): voi
   }
   ctx.restore();
 
+  // ---- reference-line labels ---------------------------------------------
+  // Drawn after the curves, not before: a label belongs on top of the plot.
+  // When it was painted first, every series stroke ran straight through the
+  // digits -- the duty peaks of a burst all sit near 1.0, so the labels landed
+  // on both the dashes and the kS/FF lines and became unreadable.
+  //
+  // Readability comes from a halo (the text is stroked in the card background
+  // colour before it is filled), not from a filled plate: a plate hides the
+  // curve underneath, a halo only eats the two pixels around each glyph.
+  const halo = style.backdrop;
+  if (halo) {
+    ctx.strokeStyle = halo;
+    ctx.lineWidth = 3;
+    ctx.lineJoin = 'round';
+  }
+  ctx.textAlign = 'left';
+  for (const item of pending) {
+    const width = ctx.measureText(item.label).width;
+    const x = item.onLeft ? plotLeft + 4 : plotRight - 4 - width;
+    if (halo) {
+      ctx.strokeText(item.label, x, item.top);
+    }
+    ctx.fillStyle = item.color;
+    ctx.fillText(item.label, x, item.top);
+  }
+
   // ---- empty state -------------------------------------------------------
-  const hasData = options.series.some((series) => finiteCount(series, Math.max(0, series.from ?? 0)) >= 2);
+  const hasData = options.series.some(
+    (series) => finiteCount(series, Math.max(0, series.from ?? 0)) >= 2,
+  );
   if (!hasData && options.emptyText) {
     ctx.fillStyle = style.textColor;
     ctx.globalAlpha = 0.65;
     ctx.textAlign = 'center';
-    ctx.fillText(options.emptyText, plotLeft + plotWidth / 2, plotTop + plotHeight / 2);
+    ctx.fillText(
+      options.emptyText,
+      plotLeft + plotWidth / 2,
+      plotTop + plotHeight / 2,
+    );
     ctx.globalAlpha = 1;
   }
 }

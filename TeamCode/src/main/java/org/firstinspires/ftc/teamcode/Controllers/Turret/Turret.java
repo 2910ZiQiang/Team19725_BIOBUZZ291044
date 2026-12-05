@@ -31,10 +31,12 @@ import org.firstinspires.ftc.teamcode.utility.Vector2D;
  * 部件的 update 函数；上层每帧只需调用本类的 update。
  *
  * <p><b>自动瞄准</b>：重载 {@link #update(boolean, boolean, boolean, boolean)}，车辆与球门位置
- * 从 {@link RobotPosition} 读取；两个发射器各自反解平转角与射程并按标定的射程-转速档位表
- * 解出飞轮速度，平转角取两方向的劣角平分线。允许发射时按解算值驱动机构，机构与平转
- * 均到位即自动释放对应扳机（并至少连续释放 {@link #fireHoldTime} 秒，吸收就绪状态的逐帧抖动）；
- * 不允许发射时按预载规则驱动机构。
+ * 从 {@link RobotPosition} 读取。瞄准模式（{@link AimMode}，默认 {@link AimMode#BOTH}）决定平转
+ * 对准哪条方向、哪一侧允许发射：BIG/SMALL 只对准对应炮台到球门点的方向（射程为点距离），
+ * 另一侧保持预载且扳机恒关；BOTH 让两炮台分别对准球门两端点并取两方向的劣角平分线，
+ * 射程改为沿炮台实际指向到球门前沿（{@code x = goal.x}）的距离，两连线向内并拢时逐帧回退为 SMALL。
+ * 允许发射时按解算值驱动机构，机构与平转均到位即自动释放对应扳机（并至少连续释放
+ * {@link #fireHoldTime} 秒，吸收就绪状态的逐帧抖动）；不允许发射时按预载规则驱动机构。
  */
 @Config
 public class Turret {
@@ -89,6 +91,14 @@ public class Turret {
      */
     public static double homingTotalTimeoutSec = 3.5;
 
+    /**
+     * 位于不可发射区（{@link HypParams#NoShootArea}）时的预载飞轮转速 (tick/s)。
+     *
+     * <p>该区域禁止发射，但飞轮仍需保持转动以缩短离开后重新出球的准备时间；
+     * 与射程解算值无关，始终按该值预载（下发时再按各发射器 {@code speedMax} 钳制）。
+     */
+    public static int noShootPreSpeed = 1200;
+
     // ==================== 器件名 ====================
 
     private static final String BIG_MOTOR = "shooterBig";
@@ -114,6 +124,21 @@ public class Turret {
 
     /** 瞄准来源：同一时刻只有一条路径在驱动炮台 */
     private enum AimSource { NONE, AUTO, MANUAL }
+
+    /** 自动瞄准模式：决定平转对准哪条方向、哪一侧允许发射 */
+    public enum AimMode {
+        /** 只让大球炮台对准球门点；小球只预载、扳机恒关 */
+        BIG,
+        /** 只让小球炮台对准球门点；大球只预载、扳机恒关 */
+        SMALL,
+        /** 两炮台分别对准球门两端点，平转取劣角平分线；两侧均可发射（默认） */
+        BOTH
+    }
+
+    /** 操作手选择的瞄准模式（每局重置为 {@link AimMode#BOTH}） */
+    private AimMode aimMode = AimMode.BOTH;
+    /** 本帧实际执行的模式：共同模式两连线向内并拢时逐帧回退为 SMALL */
+    private AimMode effectiveAimMode = AimMode.BOTH;
 
     /** 最近一次解算的平转目标（劣角平分线，已折叠到 (-π, π]，弧度，未钳制） */
     private double autoYawTarget = 0;
@@ -219,8 +244,17 @@ public class Turret {
     }
 
     /**
-     * 自动瞄准：每帧调用一次。车辆位姿与球门位置从 {@link RobotPosition} 读取，
-     * 两发射器各自解算平转角/射程/仰角/转速，平转角取两方向的劣角平分线。
+     * 自动瞄准：每帧调用一次。车辆位姿与球门位置从 {@link RobotPosition} 读取。
+     *
+     * <p><b>瞄准模式</b>（{@link #getAimMode()}，默认 {@link AimMode#BOTH}）：
+     * <ul>
+     *   <li>{@link AimMode#BIG}：平转对准大球→球门点方向，射程为点距离；小球只预载；</li>
+     *   <li>{@link AimMode#SMALL}：平转对准小球→球门点方向，射程为点距离；大球只预载；</li>
+     *   <li>{@link AimMode#BOTH}：两炮台分别对准球门两端点（动态左右分配），平转取劣角平分线，
+     *       射程为沿炮台指向到球门前沿直线 {@code x = goal.x} 的距离；两连线向内并拢
+     *       （{@code wrap(yawSmall − yawBig) < 0}）时本帧回退为 {@link AimMode#SMALL}。</li>
+     * </ul>
+     * 被模式屏蔽的一侧（非发射方）继续按预载规则驱动机构，扳机恒关（含强制释放）。
      *
      * <p><b>目标分配</b>（每个发射器独立）：
      * <ul>
@@ -228,10 +262,11 @@ public class Turret {
      *   <li>平转超限 → 保持上一帧速度与仰角，期间不自动释放扳机；</li>
      *   <li>{@code allowFire} → 采用解算速度与仰角，机构与平转均到位即释放扳机，
  *       并至少连续释放 {@link #fireHoldTime} 秒（吸收就绪状态的逐帧抖动）；</li>
-     *   <li>否则 → 预载：预载关闭时速度 0、仰角取最高档；位于不可发射区（
-     *       {@link HypParams#NoShootArea}）时速度 0、仰角取最低档；其余情况<b>一律采用解算档位</b>，
-     *       只把转速限制到 {@link Shooter.Params#preSpeedMax}。预载与发射必须共用同一个俯仰姿态，
-     *       否则每次扣扳机都要重等 {@link Shooter.Params#pitchSettleTime}，且舵机在按下/松开间来回摆动。</li>
+     *   <li>否则 → 预载：<b>开关只控制飞轮转速</b>（关闭时转速 0）；平转与仰角始终按解算结果预载。
+     *       位于不可发射区（{@link HypParams#NoShootArea}）时转速为 {@link #noShootPreSpeed}（关闭时 0）、
+     *       仰角取最低位；其余情况转速限制到 {@link Shooter.Params#preSpeedMax}、仰角恒为解算值。
+     *       仰角不随开关变化，避免每次扣扳机都要重等 {@link Shooter.Params#pitchSettleTime}，
+     *       也避免舵机随开关来回摆动。</li>
      * </ul>
      *
      * @param allowFire        是否允许发射（否则按预载规则驱动机构）
@@ -266,6 +301,7 @@ public class Turret {
             autoYawFeasible = false;
             autoYawSpread = 0;
             autoInNoShootArea = false;
+            effectiveAimMode = aimMode;
             bigGate.clear();
             smallGate.clear();
 
@@ -275,24 +311,79 @@ public class Turret {
             return new FireReady(false, false);
         }
 
-        Shooter.ShotSolution bigSol = shooterBig.solve(pose, goal, RelPosBig);
-        Shooter.ShotSolution smallSol = shooterSmall.solve(pose, goal, RelPosSmall);
+        Shooter.ShotSolution bigSol;
+        Shooter.ShotSolution smallSol;
+        AimMode effective = aimMode;
+        Vector2D shooterPosBig = AimGeometry.shooterGroundPos(pose, RelPosBig);
+        Vector2D shooterPosSmall = AimGeometry.shooterGroundPos(pose, RelPosSmall);
+
+        if (aimMode == AimMode.BOTH) {
+            // ---- 共同瞄准：两炮台分别对准球门两端点，平转取两方向的劣角平分线 ----
+            // 左右端点按"机器人视角"动态分配：以炮台旋转中心近似点为观察点，
+            // 车体 yaw 较大的一端为左（交给车体左侧的小球炮台），另一端交给大球炮台。
+            double half = HypParams.GoalHalfWidthIn;
+            Vector2D center = AimGeometry.shooterGroundPos(pose,
+                    new Vector2D((RelPosBig.getX() + RelPosSmall.getX()) * 0.5,
+                            (RelPosBig.getY() + RelPosSmall.getY()) * 0.5));
+            Vector2D endUp = new Vector2D(goal.position.x, goal.position.y + half);
+            Vector2D endDown = new Vector2D(goal.position.x, goal.position.y - half);
+            double yawUp = bodyYawToPoint(pose, center, endUp);
+            double yawDown = bodyYawToPoint(pose, center, endDown);
+            boolean upIsLeft = Vector2D.normalizeAngle(yawUp - yawDown) > 0;
+            Vector2D endLeft = upIsLeft ? endUp : endDown;
+            Vector2D endRight = upIsLeft ? endDown : endUp;
+            double yawSmall = bodyYawToPoint(pose, shooterPosSmall, endLeft);
+            double yawBig = bodyYawToPoint(pose, shooterPosBig, endRight);
+
+            if (Vector2D.normalizeAngle(yawSmall - yawBig) < 0) {
+                // 两连线向内并拢，无法保证两炮台都中：本帧自动按小球模式执行（不改变用户选择）
+                effective = AimMode.SMALL;
+                bigSol = shooterBig.solve(pose, goal, RelPosBig);
+                smallSol = shooterSmall.solve(pose, goal, RelPosSmall);
+                autoYawSpread = Math.abs(Vector2D.normalizeAngle(bigSol.yaw - smallSol.yaw));
+                autoYawTarget = smallSol.yaw;
+                autoYawFeasible = Math.abs(autoYawTarget) <= YawController.yawRange;
+            } else {
+                autoYawSpread = Math.abs(Vector2D.normalizeAngle(yawBig - yawSmall));
+                double target = bisectorYaw(yawBig, yawSmall);
+                // 射程：沿炮台实际指向与球门前沿直线 x = goal.x 的交点距离
+                double fieldHeading = pose.heading.toDouble() + target;
+                double rangeBig = Double.isFinite(target)
+                        ? AimGeometry.rangeAlongRayToX(shooterPosBig, fieldHeading, goal.position.x)
+                        : Double.NaN;
+                double rangeSmall = Double.isFinite(target)
+                        ? AimGeometry.rangeAlongRayToX(shooterPosSmall, fieldHeading, goal.position.x)
+                        : Double.NaN;
+                if (!Double.isFinite(target) || !Double.isFinite(rangeBig)
+                        || !Double.isFinite(rangeSmall)) {
+                    // 退化 / 射线背向球门面或近乎平行：走"平转不可行"安全通路，保持上一帧解算
+                    // （首帧无上一帧时用点解算兜底，此时 autoYawFeasible=false 不会发射）
+                    autoYawTarget = yawController.getTargetYaw();
+                    autoYawFeasible = false;
+                    bigSol = (autoBigSolution != null) ? autoBigSolution
+                            : shooterBig.solve(pose, goal, RelPosBig);
+                    smallSol = (autoSmallSolution != null) ? autoSmallSolution
+                            : shooterSmall.solve(pose, goal, RelPosSmall);
+                } else {
+                    autoYawTarget = target;
+                    autoYawFeasible = Math.abs(autoYawTarget) <= YawController.yawRange;
+                    bigSol = shooterBig.solveAtRange(yawBig, rangeBig);
+                    smallSol = shooterSmall.solveAtRange(yawSmall, rangeSmall);
+                }
+            }
+        } else {
+            // ---- 大球 / 小球模式：平转对准该炮台到球门点的方向，射程为点到点直线距离 ----
+            bigSol = shooterBig.solve(pose, goal, RelPosBig);
+            smallSol = shooterSmall.solve(pose, goal, RelPosSmall);
+            autoYawSpread = Math.abs(Vector2D.normalizeAngle(bigSol.yaw - smallSol.yaw));
+            // 硬限位 ±yawRange 内任一指向的唯一可达表示 = 折叠到 (-π, π]；不叠加 2π 分支（该分支越界）。
+            autoYawTarget = (aimMode == AimMode.BIG) ? bigSol.yaw : smallSol.yaw;
+            autoYawFeasible = Math.abs(autoYawTarget) <= YawController.yawRange;
+        }
+        effectiveAimMode = effective;
         autoBigSolution = bigSol;
         autoSmallSolution = smallSol;
 
-        // ---- 平转角：两方向的劣角平分线 ----
-        // 硬限位 ±yawRange 内任一指向的唯一可达表示 = 折叠到 (-π, π]；不叠加 2π 分支（该分支越界）。
-        // 正后方 ±π 两表示的整圈反转由 YawController.yawSeamHysteresis 抑制，抑制残差计入到位判据。
-        // 退化点：两方位接近相反时和向量趋零、atan2(0,0)=0；夹角超过 maxShooterYawSpread 判不可行
-        // （走与平转超限相同的安全通路：保持转速与仰角、禁止自动发射），且不更新目标以免突跳。
-        autoYawSpread = Math.abs(Vector2D.normalizeAngle(bigSol.yaw - smallSol.yaw));
-        autoYawTarget = bisectorYaw(bigSol.yaw, smallSol.yaw);
-        if (!Double.isFinite(autoYawTarget)) {
-            autoYawTarget = yawController.getTargetYaw();   // 退化：保持上一帧目标
-            autoYawFeasible = false;
-        } else {
-            autoYawFeasible = Math.abs(autoYawTarget) <= YawController.yawRange;
-        }
         boolean yawReady = yawController.update(autoYawTarget);
         // 未标定禁射：磁标定完成前零位未知，绝对瞄准的指向不可信，一律不自动扣扳机。
         // 强制释放属应急通路（无视就绪与平转），仍按原语义不受该判据限制。
@@ -302,25 +393,30 @@ public class Turret {
                 && HypParams.NoShootArea.Contains(pose.position.x, pose.position.y);
 
         // ---- 各发射器独立决定本帧目标（分支顺序：强制释放 > 平转不可行 > 发射 > 预载）----
-        Target bigTarget = resolveTarget(shooterBig, bigSol, forceReleaseBig, allowFire, preload);
-        Target smallTarget = resolveTarget(shooterSmall, smallSol, forceReleaseSmall, allowFire, preload);
+        // 非发射方（模式屏蔽的一侧）永远按预载规则驱动：扳机恒关（含 GP2.RB 强制释放）
+        boolean bigAllowed = effective != AimMode.SMALL;
+        boolean smallAllowed = effective != AimMode.BIG;
+        Target bigTarget = resolveTarget(shooterBig, bigSol,
+                bigAllowed && forceReleaseBig, bigAllowed && allowFire, preload);
+        Target smallTarget = resolveTarget(shooterSmall, smallSol,
+                smallAllowed && forceReleaseSmall, smallAllowed && allowFire, preload);
 
         // 先只下发机构目标，拿到本帧就绪结果；扳机在本帧末尾按"最终值"统一写一次
         boolean bigReady = shooterBig.updateMechanisms(bigTarget.speed, bigTarget.pitch);
         boolean smallReady = shooterSmall.updateMechanisms(smallTarget.speed, smallTarget.pitch);
 
-        boolean bigCanFire = yawCalibrated && autoYawFeasible && yawReady && bigReady;
-        boolean smallCanFire = yawCalibrated && autoYawFeasible && yawReady && smallReady;
+        boolean bigCanFire = yawCalibrated && autoYawFeasible && yawReady && bigReady && bigAllowed;
+        boolean smallCanFire = yawCalibrated && autoYawFeasible && yawReady && smallReady && smallAllowed;
 
         // ---- 扳机释放 + 最短保持（语义见 TriggerGate：强制释放 > 取消允许/不可行 > 到位 > 保持窗口）----
         // 窗口只吸收"转速/俯仰就绪"的抖动，续开仍要求指向有效（yawHoldOk），不吸收指向失效；
         // 零位未标定同样计入 yawHoldOk，避免已开扳机在未标定时继续出球。
         boolean yawHoldOk = yawCalibrated && autoYawFeasible && yawReady;
         double nowSec = seconds();
-        bigGate.update(forceReleaseBig, allowFire, autoYawFeasible, bigCanFire,
-                yawHoldOk, nowSec, fireHoldTime);
-        smallGate.update(forceReleaseSmall, allowFire, autoYawFeasible, smallCanFire,
-                yawHoldOk, nowSec, fireHoldTime);
+        bigGate.update(bigAllowed && forceReleaseBig, bigAllowed && allowFire,
+                autoYawFeasible, bigCanFire, yawHoldOk, nowSec, fireHoldTime);
+        smallGate.update(smallAllowed && forceReleaseSmall, smallAllowed && allowFire,
+                autoYawFeasible, smallCanFire, yawHoldOk, nowSec, fireHoldTime);
 
         shooterBig.setTrigger(bigGate.isFired());
         shooterSmall.setTrigger(smallGate.isFired());
@@ -335,6 +431,33 @@ public class Turret {
         // 返回值统一为"是否具备发射条件"，与 allowFire / 强制释放无关；
         // 本帧是否实际扣扳机见遥测 Auto big fired / Auto small fired
         return new FireReady(bigCanFire, smallCanFire);
+    }
+
+    // ==================== 瞄准模式 ====================
+
+    /** @return 操作手选择的瞄准模式 */
+    public AimMode getAimMode() {
+        return aimMode;
+    }
+
+    /** @return 本帧实际执行的瞄准模式（共同模式并拢回退时为 {@link AimMode#SMALL}） */
+    public AimMode getEffectiveAimMode() {
+        return effectiveAimMode;
+    }
+
+    /** 循环切换瞄准模式：BOTH → BIG → SMALL → BOTH（自动瞄准时由操作手触发） */
+    public void cycleAimMode() {
+        switch (aimMode) {
+            case BOTH:
+                aimMode = AimMode.BIG;
+                break;
+            case BIG:
+                aimMode = AimMode.SMALL;
+                break;
+            default:
+                aimMode = AimMode.BOTH;
+                break;
+        }
     }
 
     // ==================== 手动平转（速率控制） ====================
@@ -657,7 +780,7 @@ public class Turret {
     /**
      * 两发射器指向球门的劣角平分线（车体相对，弧度）。
      * 与自动瞄准同一公式（共用 {@link #bisectorYaw}），但独立实现、不调用
-     * {@link Shooter#solve}，避免改写其仰角档位滞回状态（{@code selectedModel}）。
+     * {@link Shooter#solve}，避免改写其自动瞄准的解算状态。
      *
      * <p>退化（两发射器方位接近相反）时保持上一帧有效方位；从未有有效值则把当前平转目标
      * <b>锁存</b>为基准——与自动瞄准在 {@code maxShooterYawSpread} 超限时的处理一致，
@@ -693,6 +816,12 @@ public class Turret {
         return AimGeometry.bisectorYaw(bigYaw, smallYaw, maxShooterYawSpread);
     }
 
+    /** 从观察点 {@code from} 指向场地某点的车体相对方位角（端点判定用，仅 x/y 有效） */
+    private static double bodyYawToPoint(Pose2d pose, Vector2D from, Vector2D point) {
+        return AimGeometry.bodyYaw(pose, from,
+                new Pose2d(point.getX(), point.getY(), 0));
+    }
+
     /** 单帧目标：该发射器本帧应使用的飞轮速度与俯仰（发射、预载、保持共用同一类型） */
     private static final class Target {
         final int speed;
@@ -726,23 +855,25 @@ public class Turret {
     }
 
     /**
-     * 预载目标：关闭 → 0 速 + 最高档；不可发射区 → 0 速 + 最低档；否则<b>限速</b> − 解算档位不变。
+     * 预载目标：<b>预载开关只控制飞轮转速，平转与仰角始终按解算结果预载</b>。
      *
-     * <p>预载与发射的俯仰姿态必须一致：{@code sol.speed} 超过 {@code preSpeedMax} 时只钳制<b>转速</b>，
-     * 不能改仰角。旧实现此时返回 {@code getMaxPitch()}，使"按 A 的瞬间"俯仰目标跳变 →
-     * {@code pitchCommandTime} 重置 → 需再等 {@code pitchSettleTime}（0.25 s）才可能发射；
-     * 松开 A 又摆回最高档，下一次再等一遍，A 键抖动时反复触发。
-     * 最高/最低档只保留给"预载关闭 / 禁射区"两个安全姿态。
+     * <ul>
+     *   <li>不可发射区：转速 = {@link #noShootPreSpeed}（关闭时 0），仰角取最低位；</li>
+     *   <li>其余：转速 = min({@code sol.speed}, {@code preSpeedMax})（关闭时 0），仰角恒为 {@code sol.pitch}。</li>
+     * </ul>
+     *
+     * <p>仰角不随开关变化，保证预载与发射共用同一个俯仰姿态：按下发射键时目标不跳变，
+     * 无需重等 {@link Shooter.Params#pitchSettleTime}，舵机也不会随开关来回摆动。
+     * 平转目标同样始终由 {@code autoYawTarget} 驱动，与本开关无关。
      */
     private Target preloadFor(Shooter shooter, Shooter.ShotSolution sol, boolean preloadEnabled) {
-        if (!preloadEnabled) {
-            return new Target(0, shooter.getMaxPitch());
-        }
         if (autoInNoShootArea) {
-            return new Target(0, shooter.getMinPitch());
+            int speed = preloadEnabled ? noShootPreSpeed : 0;
+            return new Target(speed, shooter.getMinPitch());
         }
         int preSpeedMax = shooter.getParams().preSpeedMax;
-        return new Target(Math.min(sol.speed, preSpeedMax), sol.pitch);
+        int speed = preloadEnabled ? Math.min(sol.speed, preSpeedMax) : 0;
+        return new Target(speed, sol.pitch);
     }
 
     /** 停止炮台：平转停止输出，两个发射器停转并关闭扳机 */
@@ -784,6 +915,8 @@ public class Turret {
 
         if (aimSource == AimSource.AUTO) {
             telemetry.addLine("-- turret auto aim --");
+            telemetry.addData("Aim mode", aimMode);
+            telemetry.addData("Aim mode effective", effectiveAimMode);
             telemetry.addData("AutoYaw target (deg)", "%.1f", Math.toDegrees(autoYawTarget));
             telemetry.addData("AutoYaw feasible", autoYawFeasible);
             telemetry.addData("AutoYaw spread (deg)", "%.1f", Math.toDegrees(autoYawSpread));
