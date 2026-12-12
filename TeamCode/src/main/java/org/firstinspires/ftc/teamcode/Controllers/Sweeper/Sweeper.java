@@ -78,11 +78,11 @@ public class Sweeper {
     public static int ForR = 0;
 
     /** 左铲子抬起时的舵机位置 [0,1]（todo: 实机标定） */
-    public static double ShovelUpPosL = 0.17;
+    public static double ShovelUpPosL = 0.49;
     /** 左铲子放下时的舵机位置 [0,1]（todo: 实机标定） */
-    public static double ShovelDownPosL = 0.65;
+    public static double ShovelDownPosL = 0.91;
     /** 右铲子抬起时的舵机位置 [0,1]（todo: 实机标定） */
-    public static double ShovelUpPosR = 0.68;
+    public static double ShovelUpPosR = 0.65;
     /** 右铲子放下时的舵机位置 [0,1]（todo: 实机标定） */
     public static double ShovelDownPosR = 0.23;
 

@@ -178,7 +178,7 @@ public class FlywheelParams {
 
     static {
         // ---- 前馈（Tune6.5 Feedforward：多点稳态回归 d_ss = kS + kff·ω）----
-        BIG.kS = 0.02945;
+        BIG.kS = 0.03945;
         BIG.kff = 3.8307e-4;
 
         // ---- PI（Tune6.1 StepResponse；kp 另需满足 kp×20 ≤ 0.05）----
@@ -249,12 +249,13 @@ public class FlywheelParams {
 
     static {
         // ---- 前馈（Tune6.5：多点稳态回归 d_ss = kS + kff·ω，实测 kff=3.8346e-4）----
-        SMALL.kS = 0.02945;
-        SMALL.kff = 3.8346e-4;
+        SMALL.kS = 0.07645;
+        SMALL.kff = 3.5346e-4;
 
         // ---- PI（Tune6.1；kp×20 = 0.0348 ≤ 0.05）----
-        SMALL.kp = 1.739e-3;
-        SMALL.ki = 2.50771e-3;
+        SMALL.kp = 5.739e-3;
+        SMALL.ki = 2.30771e-3;
+        //12.13 修改飞轮惯量至大约
         SMALL.maxI = 0.3;
 
         // ---- 输出限幅（一般与大球相同）----
