@@ -415,15 +415,9 @@ public abstract class TeleOpMainBase extends LinearOpMode {
                     ? "AUDIENCE_DOWN" : "AUDIENCE_UP");
             telemetry.addData("Fire ready big", ready.big);
             telemetry.addData("Fire ready small", ready.small);
-            
-            telemetry.addData("Pose X", "%.2f in", RobotPosition.getInstance().getX());
-            telemetry.addData("Pose Y", "%.2f in", RobotPosition.getInstance().getY());
-            telemetry.addData("Pose Theta", "%.2f deg", Math.toDegrees(RobotPosition.getInstance().getTheta()));
-            telemetry.addData("Reset vision samples", resetSamples.size());
 
-            chassis.telemetry();
-            sweeper.setTelemetry();
-            turret.setTelemetry();
+            //chassis.telemetry();
+            //sweeper.setTelemetry();
 
             if (!autoAim) {
                 telemetry.addLine("--- manual targets ---");
@@ -432,10 +426,16 @@ public abstract class TeleOpMainBase extends LinearOpMode {
                 telemetry.addData("Target speed big (tick/s)", targetSpeedBig);
                 telemetry.addData("Target speed small (tick/s)", targetSpeedSmall);
                 telemetry.addData("Target pitch big / small", "%.3f / %.3f", targetPitchBig, targetPitchSmall);
-                telemetry.addData("Pitch rate (travel/s)", "%.2f", pitchRatePerSec);
-                telemetry.addData("speedStep", speedStep);
+                //telemetry.addData("Pitch rate (travel/s)", "%.2f", pitchRatePerSec);
+                //telemetry.addData("speedStep", speedStep);
             }
+
+            telemetry.addData("Pose X", "%.2f in", RobotPosition.getInstance().getX());
+            telemetry.addData("Pose Y", "%.2f in", RobotPosition.getInstance().getY());
+            telemetry.addData("Pose Theta", "%.2f deg", Math.toDegrees(RobotPosition.getInstance().getTheta()));
+            telemetry.addData("Reset vision samples", resetSamples.size());
             telemetry.addData("Fire armed (A re-press)", fireArmed);
+            turret.setTelemetry();
 
             telemetry.update();
 
