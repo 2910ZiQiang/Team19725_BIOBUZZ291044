@@ -141,7 +141,12 @@ public final class HiveRoutePlanner {
      */
     public static double approachX(TeamColor team, int side) {
         int s = (side >= 0) ? 1 : -1;
-        return s * (hiveRectHalfWidthX(team) + footprintDiagonalHalf() + HypParams.hiveAvoidClearanceIn);
+        // 横向基准取「矩形半宽」与「禁线端点 |x|」的较大值：禁线两端延长后
+        // （HypParams.HiveForbiddenLine*），若仍按矩形半宽算，纵向车道在转角处
+        // 到禁线端点的距离会比要求的间隙少掉那一段延长量。
+        double halfX = Math.max(hiveRectHalfWidthX(team),
+                Math.abs(forbiddenLine(team)[0].getX()));
+        return s * (halfX + footprintDiagonalHalf() + HypParams.hiveAvoidClearanceIn);
     }
 
     /**
@@ -206,7 +211,13 @@ public final class HiveRoutePlanner {
         // 0.25 in 仅用于补偿折线近似圆弧的弦高（步进 ≤15°）
         double raw = keepOut + 0.25;
         if (throughHive) {
-            return raw;
+            // 走廊紧贴禁线：切角会朝禁线方向侵入，必须再用「走廊中心到禁线」的余量夹一次。
+            // 走廊内航向恒为 TRANSIT_HEADING（0），外接矩形轴对齐，故用半宽而非对角半长。
+            double lineAbs = Math.abs(forbiddenLine(team)[0].getY());
+            double corridorToLine = lineAbs - Math.abs(traverseY(team));
+            double margin = corridorToLine - HypParams.chassisHalfWidthIn
+                    - HypParams.hiveAvoidClearanceIn - 0.05;
+            return Math.max(0.0, Math.min(raw, margin));
         }
         double lineAbs = Math.abs(forbiddenLine(team)[0].getY());
         double laneToLineDist = Math.abs(outerLaneY(team)) - lineAbs;
@@ -367,7 +378,10 @@ public final class HiveRoutePlanner {
         wps.add(finalPose);
 
         wps = dedupConsecutive(wps);
-        return addCornerArcs(wps, cornerArcRadius(team, throughHive));
+        // 半径过小（走廊贴禁线时被夹到近 0）就不做折角，直接保留折线顶点：
+        // 每段本来就是 strafeToLinearHeading，到点会停车转向，折线不会引入冲切
+        double arcR = cornerArcRadius(team, throughHive);
+        return (arcR > 0.1) ? addCornerArcs(wps, arcR) : wps;
     }
 
     /**
