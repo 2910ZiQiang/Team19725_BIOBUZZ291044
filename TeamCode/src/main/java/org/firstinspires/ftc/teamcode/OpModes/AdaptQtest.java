@@ -1,4 +1,8 @@
+
+
 package org.firstinspires.ftc.teamcode.OpModes;
+
+import org.firstinspires.ftc.teamcode.utility.LynxBulkCache;
 
 import com.acmerobotics.dashboard.FtcDashboard;
 import com.acmerobotics.dashboard.config.Config;
@@ -64,6 +68,7 @@ public class AdaptQtest extends LinearOpMode {
 
     @Override
     public void runOpMode() throws InterruptedException {
+        LynxBulkCache.installAuto(hardwareMap);
         telemetry = new MultipleTelemetry(telemetry, FtcDashboard.getInstance().getTelemetry());
 
         // ---- IMU 初始化 (与 IMUtest 相同) ----

@@ -1,4 +1,8 @@
+
+
 package org.firstinspires.ftc.teamcode.OpModes;
+
+import org.firstinspires.ftc.teamcode.utility.LynxBulkCache;
 
 import android.graphics.Bitmap;
 
@@ -56,6 +60,7 @@ public class DashboardTestOpMode extends LinearOpMode {
 
     @Override
     public void runOpMode() {
+        LynxBulkCache.installAuto(hardwareMap);
         telemetry.addLine("DashTest: random telemetry at 20 FPS, no hardware output");
         telemetry.update();
 

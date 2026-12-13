@@ -3,6 +3,7 @@ package org.firstinspires.ftc.teamcode.OpModes;
 import com.acmerobotics.dashboard.FtcDashboard;
 import com.acmerobotics.dashboard.config.Config;
 import com.acmerobotics.dashboard.telemetry.MultipleTelemetry;
+import com.qualcomm.hardware.lynx.LynxModule;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DcMotor;
@@ -10,8 +11,12 @@ import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
+import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
 import org.firstinspires.ftc.teamcode.utility.PID.PIDSVAController;
 import org.firstinspires.ftc.teamcode.utility.PID.SlotConfig;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * 单电机测试台：验证一个电机的三种被控量——功率 / 速度 / 距离（位置）。
@@ -86,6 +91,8 @@ public class MotorTest extends LinearOpMode {
     // ==================== 运行时状态 ====================
 
     private DcMotorEx motor;
+    /** 所有 Lynx 模块，用于每帧手动清一次 bulk 缓存（见 {@link #clearBulkCache()}） */
+    private final List<LynxModule> lynxModules = new ArrayList<>();
     private PIDSVAController velocityCtrl;
     private PIDSVAController positionCtrl;
     private final SlotConfig velConfig = new SlotConfig().withOutputLimits(-1.0, 1.0);
@@ -105,6 +112,12 @@ public class MotorTest extends LinearOpMode {
         telemetry = new MultipleTelemetry(telemetry, FtcDashboard.getInstance().getTelemetry());
 
         motor = hardwareMap.get(DcMotorEx.class, motorName);
+        // 手动 bulk 缓存：每帧只做一次 I2C 读取，避免 getVelocity/getPosition/getPower
+        // 各自发一次事务（本测试每秒会有上百次零散事务，是 hub 通信抖动的主要来源之一）
+        lynxModules.addAll(hardwareMap.getAll(LynxModule.class));
+        for (LynxModule module : lynxModules) {
+            module.setBulkCachingMode(LynxModule.BulkCachingMode.MANUAL);
+        }
         // 软件闭环需要直接控制功率，故关闭固件闭环；编码器仍可读速度/位置
         motor.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
         motor.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
@@ -125,6 +138,7 @@ public class MotorTest extends LinearOpMode {
         lastTime = 0;
 
         while (opModeIsActive()) {
+            clearBulkCache();
             updateDt();
             handleModeSwitch();
             updateSlotConfigs();
@@ -150,12 +164,22 @@ public class MotorTest extends LinearOpMode {
 
     // ==================== 主循环辅助 ====================
 
-    /** 计算本帧 dt（秒），并做过小保护，避免微分项发散 */
+    /** 每帧清一次 bulk 缓存，使本帧所有读取共用同一次总线事务 */
+    private void clearBulkCache() {
+        for (LynxModule module : lynxModules) {
+            module.clearBulkCache();
+        }
+    }
+
+    /** 计算本帧 dt（秒），并做过小/过大保护，避免微分项发散 */
     private void updateDt() {
         double now = timer.seconds();
         dt = now - lastTime;
         lastTime = now;
         if (dt <= 1e-4) dt = 1e-4;
+        // 上层卡顿（遥测/GC/通信重传）会让 dt 突增，微分项与位置环参考速度随之爆掉；
+        // 上限保护保证一次卡顿不会把输出推到饱和
+        if (dt > 0.05) dt = 0.05;
     }
 
     /** X 键切换被控量；切换时停车并复位控制器，避免目标跳变 */
@@ -234,6 +258,8 @@ public class MotorTest extends LinearOpMode {
         telemetry.addData("Power", "%.4f", motor.getPower());
         telemetry.addData("Velocity (tick/s)", "%.0f", motor.getVelocity());
         telemetry.addData("Battery (V)", "%.2f", getBatteryVoltage());
+        // 电流远高于空载（几 A）时优先怀疑堵转/机械卡滞导致的掉电
+        telemetry.addData("Motor current (A)", "%.2f", motor.getCurrent(CurrentUnit.AMPS));
         switch (mode) {
             case MODE_POWER:
                 telemetry.addData("Target power", "%.3f", targetPower);

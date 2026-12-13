@@ -1,4 +1,8 @@
+
+
 package org.firstinspires.ftc.teamcode.OpModes;
+
+import org.firstinspires.ftc.teamcode.utility.LynxBulkCache;
 
 import org.firstinspires.ftc.teamcode.utility.DpadStepper;
 
@@ -64,6 +68,7 @@ public class FlywheelTest extends LinearOpMode {
 
     @Override
     public void runOpMode() {
+        LynxBulkCache.installAuto(hardwareMap);
         telemetry = new MultipleTelemetry(telemetry, FtcDashboard.getInstance().getTelemetry());
 
         shooterBig = new Shooter(hardwareMap, telemetry,

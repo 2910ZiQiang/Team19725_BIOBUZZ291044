@@ -1,4 +1,8 @@
+
+
 package org.firstinspires.ftc.teamcode.OpModes;
+
+import org.firstinspires.ftc.teamcode.utility.LynxBulkCache;
 
 import com.acmerobotics.dashboard.FtcDashboard;
 import com.acmerobotics.dashboard.config.Config;
@@ -51,6 +55,7 @@ public class PressureTestOp extends LinearOpMode {
 
     @Override
     public void runOpMode() throws InterruptedException {
+        LynxBulkCache.installAuto(hardwareMap);
         telemetry = new MultipleTelemetry(telemetry, FtcDashboard.getInstance().getTelemetry());
 
         PressureSwitcher pressure = new PressureSwitcher(hardwareMap, DEVICE_NAME);
