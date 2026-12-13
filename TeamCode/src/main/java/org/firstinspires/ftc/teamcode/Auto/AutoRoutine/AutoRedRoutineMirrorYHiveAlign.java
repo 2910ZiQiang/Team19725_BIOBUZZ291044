@@ -110,9 +110,8 @@ public class AutoRedRoutineMirrorYHiveAlign extends LinearOpMode {
         }
         waitForStart();
 
-        // 开局融合定位复位：MT1 视觉均值重设位姿（无有效观测则退回已知起点位姿），
-        // 之后的开局自动发射才会在正确位姿上瞄准、计算仰角与射速。
-        RobotPosition.getInstance().resetWithVisionAtStart(startPose, 12);
+        // MirrorY 组不做开局视觉复位：直接用 Pinpoint 里程计做全场定位
+        // （起点位姿由 Chassis 构造时注入，之后由 RobotPosition.update() 每帧推进）。
         final boolean startShoot = AutoStartOptions.startShoot();
 
         RobotStateStore.clear();

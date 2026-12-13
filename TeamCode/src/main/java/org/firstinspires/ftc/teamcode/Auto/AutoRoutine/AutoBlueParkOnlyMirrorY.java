@@ -65,8 +65,8 @@ public class AutoBlueParkOnlyMirrorY extends LinearOpMode {
 
         waitForStart();
 
-        // 开局融合定位复位：MT1 视觉均值重设位姿（无有效观测则退回已知起点位姿）
-        RobotPosition.getInstance().resetWithVisionAtStart(startPose, 12);
+        // MirrorY 组不做开局视觉复位：直接用 Pinpoint 里程计做全场定位
+        // （起点位姿由 Chassis 构造时注入，之后由 RobotPosition.update() 每帧推进）。
 
         RobotStateStore.clear();
         ElapsedTime matchTime = new ElapsedTime();
