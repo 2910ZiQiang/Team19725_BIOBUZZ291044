@@ -10,7 +10,7 @@ import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
-import org.firstinspires.ftc.teamcode.Auto.AutoFullFeatured.AutoActions.AutoAimAction;
+import org.firstinspires.ftc.teamcode.Auto.AutoFullFeatured.AutoActions.ChassisAimShootAction;
 import org.firstinspires.ftc.teamcode.Auto.AutoFullFeatured.AutoActions.EatAction;
 import org.firstinspires.ftc.teamcode.Auto.AutoFullFeatured.AutoActions.GoToNearestShootAreaViaHiveAction;
 import org.firstinspires.ftc.teamcode.Auto.AutoFullFeatured.AutoActions.GoToStopPose;
@@ -163,7 +163,7 @@ public class AutoBlueRoutineMirrorYHiveAlign extends LinearOpMode {
                     case AIM_SHOOT_1:
                         sweeper.raiseShovelIfNotUp();
                         if (shotsFired < START_SHOTS) {
-                            actionRunner.add(AutoAimAction.opening(drive, turret, sweeper));
+                            actionRunner.add(new ChassisAimShootAction(drive, turret, sweeper));
                             shotsFired = START_SHOTS;
                         } else {
                             round = 1;
@@ -185,7 +185,7 @@ public class AutoBlueRoutineMirrorYHiveAlign extends LinearOpMode {
 
                     case AIM:
                         sweeper.raiseShovelIfNotUp();
-                        actionRunner.add(new AutoAimAction(drive, turret, sweeper));
+                        actionRunner.add(new ChassisAimShootAction(drive, turret, sweeper));
                         if (round == 1) {
                             round = 2;
                             currentState = RoutineState.TO_EAT;

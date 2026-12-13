@@ -6,7 +6,7 @@ import com.acmerobotics.roadrunner.Pose2d;
 import com.acmerobotics.dashboard.config.Config;
 import com.acmerobotics.roadrunner.Action;
 import com.acmerobotics.roadrunner.SequentialAction;
-import org.firstinspires.ftc.teamcode.Auto.AutoConservative.AutoActions.AutoAimAction;
+import org.firstinspires.ftc.teamcode.Auto.AutoFullFeatured.AutoActions.ChassisAimShootAction;
 import java.util.ArrayList;
 import java.util.List;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
@@ -121,7 +121,7 @@ public class AutoRedContinuous extends LinearOpMode {
         // 首个周期：单条轨迹完成取球+吃球+移动+瞄准发射
         // ===== 开局先发射 START_SHOTS 发（waitForStart 期间可用 gamepad1.X 关闭）=====
         if (startShoot) {
-            actionRunner.add(AutoAimAction.opening(drive, turret, sweeper));
+            actionRunner.add(new ChassisAimShootAction(drive, turret, sweeper));
         }
 
         actionRunner.add(new ContinuousRouteAction(teamColor, sweeper, turret, currentGoal(),

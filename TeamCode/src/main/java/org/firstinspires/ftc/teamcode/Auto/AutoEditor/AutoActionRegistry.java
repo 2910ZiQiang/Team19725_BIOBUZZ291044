@@ -3,6 +3,7 @@ package org.firstinspires.ftc.teamcode.Auto.AutoEditor;
 import com.acmerobotics.roadrunner.Action;
 
 import org.firstinspires.ftc.teamcode.Auto.AutoFullFeatured.AutoActions.AutoAimAction;
+import org.firstinspires.ftc.teamcode.Auto.AutoFullFeatured.AutoActions.ChassisAimShootAction;
 import org.firstinspires.ftc.teamcode.Auto.AutoFullFeatured.AutoActions.AutoTurretAimShootWithChassisAction;
 import org.firstinspires.ftc.teamcode.Auto.AutoFullFeatured.AutoActions.ContinuousRouteAction;
 import org.firstinspires.ftc.teamcode.Auto.AutoFullFeatured.AutoActions.AutoCycleAction;
@@ -180,6 +181,7 @@ public final class AutoActionRegistry {
 
     private void registerBuiltins() {
         registerAutoAim();
+        registerChassisAimShoot();
         registerEat();
         registerGoToEatPoint();
         registerGoToNearestEatPoint();
@@ -214,6 +216,28 @@ public final class AutoActionRegistry {
                 .reads("pose")
                 .writes("turret");
         // AutoAimAction 只有 (MecanumDrive, Turret) 一个构造签名，没有可调参数。
+        register(spec);
+    }
+
+    /**
+     * {@code shoot.chassisAim} → {@code new ChassisAimShootAction(MecanumDrive, Turret, Sweeper)}。
+     *
+     * <p>与 {@code shoot.autoAim} 的区别：底盘转到正对球门，炮台平转锁 0，只做俯仰与飞轮。
+     */
+    private void registerChassisAimShoot() {
+        ActionSpec spec = new ActionSpec("shoot.chassisAim", "底盘瞄准发射", CAT_SHOOT,
+                new Function<ParsedParams, Action>() {
+                    @Override
+                    public Action apply(ParsedParams params) {
+                        return new ChassisAimShootAction(context().drive(), context().turret(),
+                                context().sweeper());
+                    }
+                })
+                .impl(ChassisAimShootAction.class)
+                .doc("车头转向球门后自动解算仰角/射速并发射；炮台平转保持居中。")
+                .duration(ActionSpec.DurKind.OPEN, 2500L, 6000L)
+                .reads("pose", "goal")
+                .writes("turret", "chassis");
         register(spec);
     }
 

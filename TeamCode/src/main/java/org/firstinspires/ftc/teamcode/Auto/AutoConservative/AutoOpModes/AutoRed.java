@@ -9,7 +9,7 @@ import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.teamcode.Auto.AutoConservative.AutoActions.ParkInZoneAction;
-import org.firstinspires.ftc.teamcode.Auto.AutoConservative.AutoActions.AutoAimAction;
+import org.firstinspires.ftc.teamcode.Auto.AutoFullFeatured.AutoActions.ChassisAimShootAction;
 import org.firstinspires.ftc.teamcode.Auto.AutoConservative.AutoActions.EatAction;
 import org.firstinspires.ftc.teamcode.Auto.AutoConservative.AutoActions.GoToNearestShootAreaAvoidHiveAction;
 import org.firstinspires.ftc.teamcode.Auto.AutoConservative.AutoActions.GoToShootAreaAction;
@@ -198,7 +198,7 @@ public class AutoRed extends LinearOpMode {
                 switch (currentState) {
                     case START_SHOOT:
                         if (startShoot && shotsFired < START_SHOTS) {
-                            actionRunner.add(AutoAimAction.opening(drive, turret, sweeper));
+                            actionRunner.add(new ChassisAimShootAction(drive, turret, sweeper));
                             shotsFired = START_SHOTS;
                         } else {
                             currentState = AutoState.TO_EAT_POINT;

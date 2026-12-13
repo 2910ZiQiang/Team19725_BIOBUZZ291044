@@ -67,6 +67,26 @@ public class HypParams {
      * 推导：(36-L, 72-W-1, 0) ≈ (27.18, 64.46, 0)，朝右驶入蓝方停靠区。
      */
     public static Pose2d StopPoseBlue = new Pose2d(36 - 8.81968504, 72 - 8.54330709 - 1, 0);
+
+    /**
+     * 红队 MirrorY 变体的自动停靠位姿（x 侧取反，与 {@link #startPoseRedMirrorY} 同侧）。
+     *
+     * <ul>
+     *   <li>x = -(72 - 24 - 9) = <b>-39</b>：从 -x 墙内缩 24（HIVE 矩形半宽）+ 9（≈机器人半长），
+     *       使整机完全落在 HIVE 矩形的 x 投影之外</li>
+     *   <li>y = -(72 - {@link #chassisHalfLengthIn}) ≈ <b>-63.18</b>：贴红方底线，按较大的半长留量</li>
+     *   <li>heading = π：与 {@link #StopPoseRed} 一致，朝左驶入停靠区</li>
+     * </ul>
+     */
+    public static Pose2d StopPoseRedMirrorY =
+            new Pose2d(-(72 - 24 - 9), -(72 - 8.81968504), Math.PI);
+
+    /**
+     * 蓝队 MirrorY 变体的自动停靠位姿：{@link #StopPoseRedMirrorY} 的原点中心对称
+     * (x,y)→(-x,-y)、heading→heading+π，即 <b>(39, 63.18, 0)</b>。
+     */
+    public static Pose2d StopPoseBlueMirrorY =
+            new Pose2d(72 - 24 - 9, 72 - 8.81968504, 0);
     /**
      * 红队首个自动发射区域（单位：英寸，凸多边形顶点）。
      * 顶点：(24,-12)、(48,-30)、(48,-3)、(72,-30)、(72,-3)。
