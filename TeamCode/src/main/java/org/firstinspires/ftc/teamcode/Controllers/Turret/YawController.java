@@ -43,7 +43,7 @@ public class YawController {
      * <p>机械行程限制为 ±90°（{@code π/2}），因此任一朝向在区间内表示唯一，
      * 不做 2π 折返（{@link #applySeamSuppression} 的跨缝判据自然不会触发）。
      */
-    public static double yawRange = 0.2;
+    public static double yawRange = Math.PI/2;
 
     /**
      * 每个弧度对应的电机 tick 变化量（tick → yaw 的映射，含符号），需实机标定。
