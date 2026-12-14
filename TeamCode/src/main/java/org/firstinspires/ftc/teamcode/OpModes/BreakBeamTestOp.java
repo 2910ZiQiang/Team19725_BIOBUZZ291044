@@ -1,8 +1,4 @@
-
-
 package org.firstinspires.ftc.teamcode.OpModes;
-
-import org.firstinspires.ftc.teamcode.utility.LynxBulkCache;
 
 import com.acmerobotics.dashboard.FtcDashboard;
 import com.acmerobotics.dashboard.config.Config;
@@ -56,7 +52,6 @@ public class BreakBeamTestOp extends LinearOpMode {
 
     @Override
     public void runOpMode() throws InterruptedException {
-        LynxBulkCache.installAuto(hardwareMap);
         telemetry = new MultipleTelemetry(telemetry, FtcDashboard.getInstance().getTelemetry());
 
         BreakBeamSensor beam = new BreakBeamSensor(hardwareMap, DEVICE_NAME);

@@ -27,7 +27,6 @@ import com.acmerobotics.roadrunner.ftc.FlightRecorder;
 import com.acmerobotics.roadrunner.ftc.LazyHardwareMapImu;
 import com.acmerobotics.roadrunner.ftc.LazyImu;
 import com.acmerobotics.roadrunner.ftc.LynxFirmware;
-import com.acmerobotics.roadrunner.ftc.LynxFirmwareVersion;
 import com.acmerobotics.roadrunner.ftc.OverflowEncoder;
 import com.acmerobotics.roadrunner.ftc.PositionVelocityPair;
 import com.acmerobotics.roadrunner.ftc.RawEncoder;
@@ -39,7 +38,6 @@ import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.hardware.IMU;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
-import com.qualcomm.robotcore.util.RobotLog;
 
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.YawPitchRollAngles;
@@ -393,79 +391,13 @@ public final class MecanumDrive {
     }
 
     /**
-     * RoadRunner 要求的最低 Lynx 固件版本。与 {@code LynxFirmware} 内部常量保持同一要求。
-     */
-    private static final LynxFirmwareVersion MIN_LYNX_FIRMWARE = new LynxFirmwareVersion(1, 8, 2);
-
-    /**
-     * 检查 Lynx 模块固件版本，替代 {@link LynxFirmware#throwIfModulesAreOutdated}。
-     *
-     * <p><b>原因</b>：SDK 12 起 {@code LynxModule.getNullableFirmwareVersionString()} 由"读缓存"
-     * 改为<b>实时下发 {@code LynxReadVersionStringCommand}</b>；当固件不认识该命令（或握手未完成）时
-     * 返回 {@code null}。RoadRunner 0.1.25 的检查把 {@code null} 当成"版本过旧"直接抛
-     * {@code RuntimeException}，表现为
-     * {@code "Control Hub: (unparseable) null"}。
-     *
-     * <p><b>策略</b>：能解析出版本时仍严格执行"≥ 1.8.2"，解析不出时只记录警告并继续运行
-     * （不阻断 OpMode 初始化）。真正的固件过旧仍会抛异常，不会被放过。
-     */
-    private static void checkLynxFirmware(HardwareMap hardwareMap) {
-        StringBuilder outdated = new StringBuilder();
-        StringBuilder unreadable = new StringBuilder();
-        for (LynxModule module : hardwareMap.getAll(LynxModule.class)) {
-            String name = moduleName(hardwareMap, module);
-            String raw;
-            try {
-                raw = module.getNullableFirmwareVersionString();
-            } catch (RuntimeException e) {
-                // 旧固件不认识 LynxReadVersionStringCommand 时可能直接 NAK/超时抛异常，
-                // 不能让日志查询反过来阻断 OpMode 初始化
-                unreadable.append("\n    ").append(name).append(": (query failed) ")
-                        .append(e.getClass().getSimpleName());
-                continue;
-            }
-            LynxFirmwareVersion version = LynxFirmware.parse(raw);
-            if (version == null) {
-                unreadable.append("\n    ").append(name).append(": (unreadable) ").append(raw);
-            } else if (version.compareTo(MIN_LYNX_FIRMWARE) < 0) {
-                outdated.append("\n    ").append(name).append(": ").append(version);
-            }
-        }
-        if (outdated.length() > 0) {
-            throw new RuntimeException("One or more of the attached Lynx modules has outdated firmware"
-                    + "\nMandatory minimum firmware version for Road Runner: " + MIN_LYNX_FIRMWARE
-                    + outdated);
-        }
-        if (unreadable.length() > 0) {
-            RobotLog.ww("RoadRunner",
-                    "Lynx 固件版本读取失败（SDK 12 实时查询返回 null），已跳过版本校验："
-                            + unreadable + "\n若机器人行为异常，请用 REV Hardware Client 更新 hub 固件。");
-        }
-    }
-
-    /** 取模块在硬件配置中的名字（失败时退回类名），仅用于日志。 */
-    private static String moduleName(HardwareMap hardwareMap, LynxModule module) {
-        try {
-            java.util.Set<String> names = hardwareMap.getNamesOf(module);
-            if (names != null && !names.isEmpty()) {
-                return names.iterator().next();
-            }
-        } catch (RuntimeException ignored) {
-            // 名字只用于日志，取不到不影响逻辑
-        }
-        return module.getClass().getSimpleName();
-    }
-
-    /**
-     * 构造函数：使用外部 Localizer（如 EKFLocalizer），并校验 Lynx 固件版本
-     * （能读到版本才严格比较，读不到只告警，不阻断初始化）。
-     *
+     * 构造函数 — 使用外部 Localizer（如 EKFLocalizer / AdaptiveEKFLocalizer）。
      * @param hardwareMap 硬件映射
      * @param localizer   外部定位器实例
      */
     public MecanumDrive(HardwareMap hardwareMap, Localizer localizer) {
-        // 检查 Lynx 模块固件（SDK 12：读不到版本时只告警，不再误判为过旧）
-        checkLynxFirmware(hardwareMap);
+        // 检查 Lynx 模块固件是否最新
+        LynxFirmware.throwIfModulesAreOutdated(hardwareMap);
 
         // 设置所有 Lynx 模块的缓存模式
         for (LynxModule module : hardwareMap.getAll(LynxModule.class)) {
@@ -514,8 +446,8 @@ public final class MecanumDrive {
      * @param pose 初始位姿
      */
     public MecanumDrive(HardwareMap hardwareMap, Pose2d pose) {
-        // 检查 Lynx 模块固件（SDK 12：读不到版本时只告警，不再误判为过旧）
-        checkLynxFirmware(hardwareMap);
+        // 检查 Lynx 模块固件是否最新
+        LynxFirmware.throwIfModulesAreOutdated(hardwareMap);
 
         // 设置所有 Lynx 模块的缓存模式
         for (LynxModule module : hardwareMap.getAll(LynxModule.class)) {

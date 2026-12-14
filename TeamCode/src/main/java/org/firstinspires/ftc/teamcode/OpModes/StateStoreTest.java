@@ -1,8 +1,4 @@
-
-
 package org.firstinspires.ftc.teamcode.OpModes;
-
-import org.firstinspires.ftc.teamcode.utility.LynxBulkCache;
 
 import com.acmerobotics.dashboard.FtcDashboard;
 import com.acmerobotics.dashboard.config.Config;
@@ -49,7 +45,6 @@ public class StateStoreTest extends LinearOpMode {
 
     @Override
     public void runOpMode() {
-        LynxBulkCache.installAuto(hardwareMap);
         telemetry = new MultipleTelemetry(telemetry, FtcDashboard.getInstance().getTelemetry());
 
         // ---- init：显示文件中已有的内容（可能是上一局 / 上一次测试留下的） ----

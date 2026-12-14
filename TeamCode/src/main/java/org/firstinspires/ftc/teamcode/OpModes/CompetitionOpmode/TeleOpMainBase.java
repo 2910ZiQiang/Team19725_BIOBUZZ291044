@@ -23,7 +23,6 @@ import org.firstinspires.ftc.teamcode.utility.RobotStateStore;
 
 import java.util.ArrayList;
 import java.util.List;
-import org.firstinspires.ftc.teamcode.utility.LynxBulkCache;
 
 /**
  * 比赛主程序（TeleOp）的公共骨架：底盘 + 吃球 + 炮台（自动瞄准 / 手动瞄准）。
@@ -189,7 +188,6 @@ public abstract class TeleOpMainBase extends LinearOpMode {
 
     @Override
     public void runOpMode() throws InterruptedException {
-        LynxBulkCache.installAuto(hardwareMap);
         telemetry = new MultipleTelemetry(telemetry, FtcDashboard.getInstance().getTelemetry());
 
         // ---- 读回自动阶段结束时刻持久化的机器状态作为初始位姿 ----

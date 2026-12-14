@@ -1,8 +1,4 @@
-
-
 package org.firstinspires.ftc.teamcode.OpModes;
-
-import org.firstinspires.ftc.teamcode.utility.LynxBulkCache;
 
 import com.acmerobotics.dashboard.FtcDashboard;
 import com.acmerobotics.dashboard.config.Config;
@@ -132,7 +128,6 @@ public class ShooterIntakeTest extends LinearOpMode {
 
     @Override
     public void runOpMode() {
-        LynxBulkCache.installAuto(hardwareMap);
         telemetry = new MultipleTelemetry(telemetry, FtcDashboard.getInstance().getTelemetry());
 
         // ---- 两个电机初始化：初始为 POWER 模式，直接下发功率 ----

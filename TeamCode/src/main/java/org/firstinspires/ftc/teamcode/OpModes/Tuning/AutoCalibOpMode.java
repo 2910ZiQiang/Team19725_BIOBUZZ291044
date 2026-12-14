@@ -1,8 +1,4 @@
-
-
 package org.firstinspires.ftc.teamcode.OpModes.Tuning;
-
-import org.firstinspires.ftc.teamcode.utility.LynxBulkCache;
 
 import com.acmerobotics.dashboard.FtcDashboard;
 import com.acmerobotics.dashboard.config.Config;
@@ -65,7 +61,6 @@ public class AutoCalibOpMode extends LinearOpMode {
 
     @Override
     public void runOpMode() {
-        LynxBulkCache.installAuto(hardwareMap);
         multiTelemetry = new MultipleTelemetry(telemetry, FtcDashboard.getInstance().getTelemetry());
         telemetry = multiTelemetry;
 
