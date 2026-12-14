@@ -8,7 +8,6 @@ import com.acmerobotics.dashboard.telemetry.MultipleTelemetry;
 import com.acmerobotics.dashboard.telemetry.TelemetryPacket;
 import com.acmerobotics.roadrunner.Pose2d;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
-import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.teamcode.Controllers.Chassis.Chassis;
 import org.firstinspires.ftc.teamcode.Controllers.Sweeper.Sweeper;
@@ -88,17 +87,6 @@ public abstract class TeleOpMainBase extends LinearOpMode {
     private ActionRunner actionRunner;
 
     private final TeamColor teamColor;
-
-    // ==================== 主循环耗时监测 ====================
-
-    /** 主循环节拍计时：用于发现 I2C/通信异常导致的循环变慢（正常约 20~30 ms） */
-    private final ElapsedTime loopTimer = new ElapsedTime();
-    private double lastLoopSeconds = 0;
-    /** 本帧循环耗时 (ms) */
-    private double loopMs = 0;
-    /** 最近 1 s 内的最大循环耗时 (ms) */
-    private double loopMaxMs = 0;
-    private double loopWindowStart = 0;
 
     // ==================== 手动瞄准运行时状态 ====================
 
@@ -199,26 +187,6 @@ public abstract class TeleOpMainBase extends LinearOpMode {
         return false;
     }
 
-    /**
-     * 统计主循环耗时（每帧调用一次，放在循环体最前面）。
-     *
-     * <p>用于区分"控制算法慢"与"总线/通信阻塞"：若 {@code Loop (ms)} 稳定在 20~30 ms，
-     * 机器人仍迟钝则是 DS↔RC 链路或 driver 问题；若它飙到上百 ms，说明硬件读取在被重试拖住
-     * （典型：I2C 设备错误、hub 固件与 RC App 不匹配、电源跌落）。
-     */
-    private void updateLoopTiming() {
-        double now = loopTimer.seconds();
-        loopMs = (now - lastLoopSeconds) * 1000.0;
-        lastLoopSeconds = now;
-        if (now - loopWindowStart > 1.0) {
-            // 每 1 s 重置一次峰值窗口
-            loopWindowStart = now;
-            loopMaxMs = loopMs;
-        } else {
-            loopMaxMs = Math.max(loopMaxMs, loopMs);
-        }
-    }
-
     @Override
     public void runOpMode() throws InterruptedException {
         LynxBulkCache.installAuto(hardwareMap);
@@ -264,15 +232,11 @@ public abstract class TeleOpMainBase extends LinearOpMode {
         telemetry.setMsTransmissionInterval(250);
 
         waitForStart();
-        loopTimer.reset();
-        lastLoopSeconds = 0;
-        loopWindowStart = 0;
 
         // 子类可在此做一次启动校准（视觉均值 / 炮台零位），默认空
         onStartCalibration();
 
         while (opModeIsActive()) {
-            updateLoopTiming();
             // ======== 球门选择：操作手手动指定（MT1 非 MIDDLE 读数优先级更高） ========
             // 放在 update() 之前：update() 会用本帧 MT1 的非 MIDDLE 观测覆盖手动选择；
             // 没有有效观测时保持上一帧读数或本次操作手输入。
@@ -473,8 +437,6 @@ public abstract class TeleOpMainBase extends LinearOpMode {
             telemetry.addData("Pose Theta", "%.2f deg", Math.toDegrees(RobotPosition.getInstance().getTheta()));
             telemetry.addData("Reset vision samples", resetSamples.size());
             telemetry.addData("Fire armed (A re-press)", fireArmed);
-            // 循环耗时：正常 20~30 ms；持续 >60 ms 说明总线/通信阻塞（I2C 重试、hub 不响应）
-            telemetry.addData("Loop (ms) / max 1s", "%.1f / %.1f", loopMs, loopMaxMs);
             turret.setTelemetry();
 
             telemetry.update();

@@ -397,29 +397,19 @@ public final class MecanumDrive {
      */
     private static final LynxFirmwareVersion MIN_LYNX_FIRMWARE = new LynxFirmwareVersion(1, 8, 2);
 
-    /** 固件检查整进程只做一次（hub 不响应时每次查询都要等超时，重复查会拖慢每个 OpMode 启动） */
-    private static boolean firmwareChecked = false;
-
     /**
      * 检查 Lynx 模块固件版本，替代 {@link LynxFirmware#throwIfModulesAreOutdated}。
      *
-     * <p><b>原因</b>：{@code LynxModule.getNullableFirmwareVersionString()} 会<b>实时下发
-     * {@code LynxReadVersionStringCommand}</b>（v11/v12 实现完全一致）。当 hub 通信异常、
-     * 握手未完成或固件不应答该命令时返回 {@code null}；RoadRunner 0.1.25 把 {@code null}
-     * 当成"版本过旧"直接抛 {@code RuntimeException}，表现为
-     * {@code "Control Hub: (unparseable) null"} —— 掩盖了真正的"hub 不响应"问题。
+     * <p><b>原因</b>：SDK 12 起 {@code LynxModule.getNullableFirmwareVersionString()} 由"读缓存"
+     * 改为<b>实时下发 {@code LynxReadVersionStringCommand}</b>；当固件不认识该命令（或握手未完成）时
+     * 返回 {@code null}。RoadRunner 0.1.25 的检查把 {@code null} 当成"版本过旧"直接抛
+     * {@code RuntimeException}，表现为
+     * {@code "Control Hub: (unparseable) null"}。
      *
      * <p><b>策略</b>：能解析出版本时仍严格执行"≥ 1.8.2"，解析不出时只记录警告并继续运行
      * （不阻断 OpMode 初始化）。真正的固件过旧仍会抛异常，不会被放过。
-     *
-     * <p><b>只查一次</b>：hub 不响应时每个模块的查询都会等满 Lynx 命令超时并重试，
-     * 每次构造 drive 都查会让每个 OpMode 启动额外停顿数秒；这里整进程只查一次。
      */
     private static void checkLynxFirmware(HardwareMap hardwareMap) {
-        if (firmwareChecked) {
-            return;
-        }
-        firmwareChecked = true;
         StringBuilder outdated = new StringBuilder();
         StringBuilder unreadable = new StringBuilder();
         for (LynxModule module : hardwareMap.getAll(LynxModule.class)) {
