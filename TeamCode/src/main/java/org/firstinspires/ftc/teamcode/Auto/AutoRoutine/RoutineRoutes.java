@@ -22,7 +22,7 @@ import java.util.List;
  * <pre>
  *   起点 → (approachX(起点侧), outerY) → [(approachX(终点侧), outerY)] → (approachX(终点侧), 终点y) → 终点
  * </pre>
- * 其中 {@code approachX = ±(禁线端点 |x| 28 + 对角半长 + hiveAvoidClearanceIn)}、
+ * 其中 {@code approachX = ±(矩形半宽 24 + 对角半长 + hiveAvoidClearanceIn)}、
  * {@code outerY = ±(矩形外边界 25 + 对角半长 + hiveAvoidClearanceIn)}，均满足
  * 「Hive 矩形外扩 对角半长 + 安全间隙」的约束，因此全程不进入禁区、不触碰 Hive 禁线。
  *
@@ -51,13 +51,9 @@ public final class RoutineRoutes {
     /** 车道额外安全余量（英寸），在「对角半长 + hiveAvoidClearanceIn」之上再外扩（Dashboard 可改） */
     public static double laneExtraMarginIn = 0.0;
 
-    /** 纵向外侧车道 |x| = max(矩形半宽, 禁线端点 |x|) + 对角半长 + 安全间隙 + 额外余量 */
+    /** 纵向外侧车道 |x| = 矩形半宽 + 对角半长 + 安全间隙 + 额外余量 */
     private static double approachAbsX() {
-        // 横向基准与 HiveRoutePlanner.approachX 一致：禁线两端延长后，取「矩形半宽」与
-        // 「禁线端点 |x|」的较大值（红蓝对称，取红队端点即可）
-        double halfX = Math.max(hiveHalfWidthX,
-                Math.abs(HypParams.HiveForbiddenLineRedA.getX()));
-        return halfX
+        return hiveHalfWidthX
                 + HiveRoutePlanner.footprintDiagonalHalf() + HypParams.hiveAvoidClearanceIn
                 + laneExtraMarginIn;
     }

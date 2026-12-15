@@ -8,7 +8,6 @@ import com.acmerobotics.roadrunner.Pose2d;
 import com.acmerobotics.roadrunner.SequentialAction;
 import com.acmerobotics.roadrunner.TrajectoryActionBuilder;
 
-import org.firstinspires.ftc.teamcode.Auto.AutoFullFeatured.AutoActions.ChassisAimShootAction;
 import org.firstinspires.ftc.teamcode.Controllers.Sweeper.Sweeper;
 import org.firstinspires.ftc.teamcode.Controllers.Turret.Turret;
 import org.firstinspires.ftc.teamcode.Parameter.TeamColor;
@@ -135,7 +134,7 @@ public class LiftedSideAimShootAction implements Action {
     private Action aim() {
         return chassisAim
                 ? new AutoTurretAimShootWithChassisAction(drive, turret, sweeper)
-                : new ChassisAimShootAction(drive, turret, sweeper);
+                : new AutoAimAction(drive, turret, sweeper);
     }
 
     /** 用 {@link HiveRoutePlanner} 的途经点串成一条以最大轮速为首尾速度的单段轨迹。 */
