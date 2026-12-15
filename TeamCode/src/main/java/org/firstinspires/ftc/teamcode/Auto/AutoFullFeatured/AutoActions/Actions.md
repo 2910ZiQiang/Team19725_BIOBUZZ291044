@@ -153,9 +153,9 @@ new GoToShootAreaNearestVerticesAction(TeamColor.RED, HypParams.RedAudienceUp);
 
 **规划策略**：中转途经点航向统一为 0（面向 +x），使外接矩形轴对齐；内车道
 `y=±12.5`（禁线与矩形内侧边界的中点，但会被 `traverseY()` 夹到「整机边缘距禁线
-≥ `hiveAvoidClearanceIn`」的安全上界内，默认间隙 5 in 时约 `±10.4`），
-纵向车道 `x=±(max(矩形半宽 24, 禁线端点 28) + 对角半长 + 间隙)`、外侧车道 `y=±(25 + 对角半长 + 间隙)`
-（对角半长 = √(半长²+半宽²)，间隙 `HypParams.hiveAvoidClearanceIn` = 5 in）。
+≥ `hiveAvoidClearanceIn`」的安全上界内，默认间隙 4 in 时约 `±11.4`），
+纵向车道 `x=±(24 + 对角半长 + 间隙)`、外侧车道 `y=±(25 + 对角半长 + 间隙)`
+（对角半长 = √(半长²+半宽²)，间隙 `HypParams.hiveAvoidClearanceIn` = 4 in）。
 
 **约束边界**：起点、终点分别位于发射区域 / 取球点，可能本身就贴着矩形边缘
 （发射区域与矩形相邻），因此「整机完全位于矩形之外」仅对**中转途经点及其间的车道段**
@@ -174,14 +174,14 @@ new GoToShootAreaNearestVerticesAction(TeamColor.RED, HypParams.RedAudienceUp);
 **绕角弧线参数**：
 - `cornerArcRadius(team, throughHive)` 分模式：
   - `throughHive=false`（外车道绕行）：受「弧线不得切进矩形外扩 keepOut 带」限制，
-    取 `(√2−1)·keepOut` ≈ **7.2 in**（间隙 5 in 时），远小于 raw
-  - `throughHive=true`（经 Hive 底部）：**raw** = keepOut + 0.25 ≈ **17.7 in**，转角在 Hive 内部不受禁线约束，仅受底盘尺寸限制
+    取 `(√2−1)·keepOut` ≈ **6.8 in**（间隙 4 in 时），远小于 raw
+  - `throughHive=true`（经 Hive 底部）：**raw** = keepOut + 0.25 ≈ **16.5 in**，转角在 Hive 内部不受禁线约束，仅受底盘尺寸限制
   - keepOut = footprintDiagonalHalf + hiveAvoidClearanceIn = 12.28 + 4.0
   - 圆弧方向由 cross(v_in, v_out) 决定——**始终插入在转角外侧（远离障碍物的方向）**
 
 **几何 Blocked 判定**（无需传感器）：
 ```
-threshold = chassisHalfWidthIn + hiveAvoidClearanceIn     // ≈ 13.5 in
+threshold = chassisHalfWidthIn + hiveAvoidClearanceIn     // ≈ 12.5 in
 blocked = 外车道路径 waypoints 上每 4 in 采样点 p
             → pointSegmentDistance(p, HiveForbiddenLineAB)
             任意点距离 < threshold → blocked=true
@@ -736,7 +736,7 @@ STOP
 
 > 按此约定，红队两个吃球点 `(24,-72)`、`(-72,-24)`、两个发射区域（`y ∈ [-30,-3]`）、
 > Hive 正下方矩形（`y ∈ [-25,-1]`）与 `HiveRoutePlanner` 的全部车道
-> （内侧 `y ≈ -10.3`、外侧 `y ≈ -42.4`）均落在 `y < 0`，属于红队本方半区，与「不走非我方联盟半区」一致；
+> （内侧 `y ≈ -11.4`、外侧 `y ≈ -41.4`）均落在 `y < 0`，属于红队本方半区，与「不走非我方联盟半区」一致；
 > 蓝队为中心对称（`y > 0`），同样一致。
 >
 > ⚠️ 例外：`HypParams.startPoseRed = (-41.3, 55)` 与 `StopPoseRed = (0, 24)` 落在 `y > 0`，

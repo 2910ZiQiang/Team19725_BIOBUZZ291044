@@ -8,7 +8,7 @@ import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
-import org.firstinspires.ftc.teamcode.Auto.AutoFullFeatured.AutoActions.ChassisAimShootAction;
+import org.firstinspires.ftc.teamcode.Auto.AutoFullFeatured.AutoActions.AutoAimAction;
 import org.firstinspires.ftc.teamcode.Auto.AutoFullFeatured.AutoActions.GoToStopPose;
 import org.firstinspires.ftc.teamcode.Controllers.Chassis.Chassis;
 import org.firstinspires.ftc.teamcode.Controllers.Sweeper.Sweeper;
@@ -131,7 +131,7 @@ public class AutoBlueShootAndPark extends LinearOpMode {
                 switch (state) {
                     case IDLE:
                         if (doShoot && shotsFired < START_SHOTS && matchMs >= SHOOT_DELAY_MS) {
-                            actionRunner.add(new ChassisAimShootAction(drive, turret, sweeper));
+                            actionRunner.add(AutoAimAction.opening(drive, turret, sweeper));
                             shotsFired = START_SHOTS;
                             state = State.SHOOTING;
                         }

@@ -9,7 +9,7 @@ import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.teamcode.Auto.AutoFullFeatured.AutoActions.ParkInZoneAction;
-import org.firstinspires.ftc.teamcode.Auto.AutoFullFeatured.AutoActions.ChassisAimShootAction;
+import org.firstinspires.ftc.teamcode.Auto.AutoFullFeatured.AutoActions.AutoAimAction;
 import org.firstinspires.ftc.teamcode.Auto.AutoFullFeatured.AutoActions.EatAction;
 import org.firstinspires.ftc.teamcode.Auto.AutoFullFeatured.AutoActions.GoToNearestShootAreaAvoidHiveAction;
 import org.firstinspires.ftc.teamcode.Auto.AutoFullFeatured.AutoActions.GoToShootAreaAction;
@@ -192,7 +192,7 @@ public class AutoBlue extends LinearOpMode {
                 switch (currentState) {
                     case START_SHOOT:
                         if (startShoot && shotsFired < START_SHOTS) {
-                            actionRunner.add(new ChassisAimShootAction(drive, turret, sweeper));
+                            actionRunner.add(AutoAimAction.opening(drive, turret, sweeper));
                             shotsFired = START_SHOTS;
                         } else {
                             currentState = AutoState.TO_EAT_POINT;
@@ -234,7 +234,7 @@ public class AutoBlue extends LinearOpMode {
 
                     case AIM_SHOOT:
                         sweeper.raiseShovelIfNotUp();  // 到达发射位置后升起铲子（已升起则不改变）
-                        actionRunner.add(new ChassisAimShootAction(drive, turret, sweeper));
+                        actionRunner.add(new AutoAimAction(drive, turret, sweeper));
                         currentState = AutoState.CYCLE_END;
                         break;
 

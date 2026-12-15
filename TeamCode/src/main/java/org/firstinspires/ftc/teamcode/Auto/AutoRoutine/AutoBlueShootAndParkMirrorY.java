@@ -8,7 +8,7 @@ import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
-import org.firstinspires.ftc.teamcode.Auto.AutoFullFeatured.AutoActions.ChassisAimShootAction;
+import org.firstinspires.ftc.teamcode.Auto.AutoFullFeatured.AutoActions.AutoAimAction;
 import org.firstinspires.ftc.teamcode.Auto.AutoFullFeatured.AutoActions.GoToStopPose;
 import org.firstinspires.ftc.teamcode.Controllers.Chassis.Chassis;
 import org.firstinspires.ftc.teamcode.Controllers.Sweeper.Sweeper;
@@ -26,8 +26,7 @@ import org.firstinspires.ftc.teamcode.utility.RobotStateStore;
  * 蓝队极简自动 —— <b>原地发射 + 待机 + 最后 3s 停靠</b>（y 轴镜像起点）。
  *
  * <p>与 {@link AutoBlueShootAndPark} 行为完全一致，唯一区别是起始位姿为
- * {@link HypParams#startPoseBlueMirrorY}（(63.18, 12, π)，原起点 x 取反、heading 同步镜像），
- * 停靠点为 {@link HypParams#StopPoseBlueMirrorY}（(39, 63.18, 0)）。
+ * {@link HypParams#startPoseBlueMirrorY}（(41.3, 55, π)，原起点 x 取反）。
  */
 @Config
 @Autonomous(name = "AutoBlueShootAndParkMirrorY", group = "AutoRoutine")
@@ -48,8 +47,8 @@ public class AutoBlueShootAndParkMirrorY extends LinearOpMode {
     private final TeamColor teamColor = TeamColor.BLUE;
     /** 蓝队起始位姿的 y 轴镜像：(41.3, 55, π) */
     private final Pose2d startPose = HypParams.startPoseBlueMirrorY;
-    /** 蓝队 MirrorY 专用停靠位姿：(39, 63.18, 0)，与起点同侧且完全避开 HIVE 的 x 投影 */
-    private final Pose2d stopPose = HypParams.StopPoseBlueMirrorY;
+    /** 蓝队固定停靠位姿 */
+    private final Pose2d stopPose = HypParams.StopPoseBlue;
 
     /** 状态：IDLE 待机、SHOOTING 发射中、PARKING 停靠、STOP 结束 */
     private enum State { IDLE, SHOOTING, PARKING, STOP }
@@ -128,7 +127,7 @@ public class AutoBlueShootAndParkMirrorY extends LinearOpMode {
                 switch (state) {
                     case IDLE:
                         if (doShoot && shotsFired < START_SHOTS && matchMs >= SHOOT_DELAY_MS) {
-                            actionRunner.add(new ChassisAimShootAction(drive, turret, sweeper));
+                            actionRunner.add(AutoAimAction.opening(drive, turret, sweeper));
                             shotsFired = START_SHOTS;
                             state = State.SHOOTING;
                         }

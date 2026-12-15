@@ -139,22 +139,6 @@ public class Turret {
 
     /** 操作手选择的瞄准模式（每局重置为 {@link AimMode#BOTH}） */
     private AimMode aimMode = AimMode.BOTH;
-
-    /**
-     * 底盘瞄准模式：为 true 时自动解算的平转目标恒为 0（车头负责对准球门），
-     * 仰角与射速仍按球门实时解算。由自动阶段的 {@code ChassisAimShootAction} 开启。
-     */
-    private boolean chassisAimMode = false;
-
-    /** 开启 / 关闭底盘瞄准模式（见 {@link #chassisAimMode}）。 */
-    public void setChassisAimMode(boolean on) {
-        this.chassisAimMode = on;
-    }
-
-    /** 当前是否为底盘瞄准模式。 */
-    public boolean isChassisAimMode() {
-        return chassisAimMode;
-    }
     /** 本帧实际执行的模式：共同模式实际炮口几何不可行时逐帧回退为 SMALL */
     private AimMode effectiveAimMode = AimMode.BOTH;
 
@@ -468,13 +452,6 @@ public class Turret {
         effectiveAimMode = effective;
         autoBigSolution = bigSol;
         autoSmallSolution = smallSol;
-        // ===== 底盘瞄准模式（自动阶段「底盘自动瞄准发射」）： =====
-        // 车头由底盘转到正对球门，炮台平转固定居中（0 rad），只负责仰角与射速解算，
-        // 因此这里把平转目标强行置 0；两炮仍按内收差角 halfToe 分别指向球门两端。
-        if (chassisAimMode) {
-            autoYawTarget = 0.0;
-            autoYawFeasible = true;   // 车头已完成对准，平转不再受 ±yawRange 限制
-        }
         autoBigAim = autoYawTarget + halfToe;
         autoSmallAim = autoYawTarget - halfToe;
 

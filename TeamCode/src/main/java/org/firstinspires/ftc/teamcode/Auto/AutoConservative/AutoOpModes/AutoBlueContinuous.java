@@ -6,7 +6,7 @@ import com.acmerobotics.roadrunner.Pose2d;
 import com.acmerobotics.dashboard.config.Config;
 import com.acmerobotics.roadrunner.Action;
 import com.acmerobotics.roadrunner.SequentialAction;
-import org.firstinspires.ftc.teamcode.Auto.AutoFullFeatured.AutoActions.ChassisAimShootAction;
+import org.firstinspires.ftc.teamcode.Auto.AutoConservative.AutoActions.AutoAimAction;
 import java.util.ArrayList;
 import java.util.List;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
@@ -115,7 +115,7 @@ public class AutoBlueContinuous extends LinearOpMode {
 
         // ===== 开局先发射 START_SHOTS 发（waitForStart 期间可用 gamepad1.X 关闭）=====
         if (startShoot) {
-            actionRunner.add(new ChassisAimShootAction(drive, turret, sweeper));
+            actionRunner.add(AutoAimAction.opening(drive, turret, sweeper));
         }
 
         actionRunner.add(new ContinuousRouteAction(teamColor, sweeper, turret, currentGoal(),
