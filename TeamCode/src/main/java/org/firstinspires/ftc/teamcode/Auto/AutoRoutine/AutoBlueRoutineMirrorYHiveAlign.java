@@ -33,14 +33,14 @@ import org.firstinspires.ftc.teamcode.utility.Vector2D;
 /**
  * 蓝队自动阶段 —— <b>MirrorY 规定路线 + HIVE 抬升侧对齐</b>。
  *
- * <p>与 {@link AutoBlueRoutineMirrorY} 路线完全一致，唯一新增逻辑：
- * 在每次到达发射点（{@code TO_SHOOT_2} 结束后、进入 {@code AIM} 前），
+ * <p>与 {@link AutoBlueRoutineMirrorY} 路线一致（开局原地发射），唯一新增逻辑：
+ * 在后续每次到达发射点（{@code TO_SHOOT_2} 结束后、进入 {@code AIM} 前），
  * 检查 {@link RobotPosition#isGoalDown()} 对应的 HIVE 抬升侧，
  * 若与 areaCycleMode / secondCycleFirstArea 决定的计划发射区<b>不同侧</b>，
  * 则经 Hive 底部前往<b>抬升侧对应的正确发射区</b>再发射。
  *
  * <pre>
- *   经 Hive 前往第一发射区 → 原地瞄准发射 × {@link #START_SHOTS}
+ *   原地瞄准发射 × {@link #START_SHOTS}
  *     → 吃球 1 → 前往计划发射区 —— 若 HIVE 侧不同则经 Hive 换区 → 发射
  *     → 吃球 2 → 前往计划发射区 —— 若 HIVE 侧不同则经 Hive 换区 → 发射
  *     → 前往固定停靠位姿
@@ -51,8 +51,7 @@ import org.firstinspires.ftc.teamcode.utility.Vector2D;
 public class AutoBlueRoutineMirrorYHiveAlign extends LinearOpMode {
 
     private enum RoutineState {
-        TO_SHOOT_1,
-        AIM_SHOOT_1,
+        START_SHOOT,
         TO_EAT,
         EATING,
         AIM,
@@ -73,10 +72,10 @@ public class AutoBlueRoutineMirrorYHiveAlign extends LinearOpMode {
 
     private final TeamColor teamColor = TeamColor.BLUE;
     private final Pose2d startPose = HypParams.startPoseBlueMirrorY;
-    private final Pose2d stopPose = HypParams.StopPoseBlue;
+    private final Pose2d stopPose = HypParams.StopPoseBlueMirrorY;
     private final Pose2d fixedGoal = HypParams.BlueAudienceUp;
 
-    private RoutineState currentState = RoutineState.TO_SHOOT_1;
+    private RoutineState currentState = RoutineState.START_SHOOT;
     private int shotsFired = 0;
     private boolean parkScheduled = false;
     /** 是否正在执行禁区脱困（脱困期间不投递常规动作） */
@@ -145,29 +144,14 @@ public class AutoBlueRoutineMirrorYHiveAlign extends LinearOpMode {
             }
             if (!actionRunner.isBusy() && !zoneEscapeActive) {
                 switch (currentState) {
-                    case TO_SHOOT_1:
-                        if (startShoot) {
-                            // 按 HIVE 抬升侧对齐选开局发射区
-                            boolean goalDownInit = RobotPosition.getInstance().isGoalDown();
-                            int initAreaIndex = correctAreaIndex(teamColor, goalDownInit);
-                            Pose2d initGoal = goalDownInit ? HypParams.BlueAudienceDown : HypParams.BlueAudienceUp;
-                            actionRunner.add(new GoToNearestShootAreaViaHiveAction(
-                                    teamColor, initGoal, initAreaIndex, sweeper));
-                            currentState = RoutineState.AIM_SHOOT_1;
-                        } else {
-                            currentState = RoutineState.TO_EAT;
-                        }
-                        break;
-
-                    case AIM_SHOOT_1:
-                        sweeper.raiseShovelIfNotUp();
-                        if (shotsFired < START_SHOTS) {
+                    case START_SHOOT:
+                        if (startShoot && shotsFired < START_SHOTS) {
+                            sweeper.raiseShovelIfNotUp();
                             actionRunner.add(AutoAimAction.opening(drive, turret, sweeper));
                             shotsFired = START_SHOTS;
-                        } else {
-                            round = 1;
-                            currentState = RoutineState.TO_EAT;
                         }
+                        round = 1;
+                        currentState = RoutineState.TO_EAT;
                         break;
 
                     case TO_EAT:

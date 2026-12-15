@@ -67,6 +67,20 @@ public class HypParams {
      * 推导：(36-L, 72-W-1, 0) ≈ (27.18, 64.46, 0)，朝右驶入蓝方停靠区。
      */
     public static Pose2d StopPoseBlue = new Pose2d(36 - 8.81968504, 72 - 8.54330709 - 1, 0);
+
+    /**
+     * MirrorY 红队专用停靠位姿（与起点同侧）：
+     * <p>x = -(72 - 24 - 9) = -39：底盘中心 x=-39，前沿 (x - L) ≈ -47.82 进入停靠区左侧。
+     * <p>y = -(72 - chassisHalfLengthIn) = -63.18：底盘后缘贴场地底 y=-72。
+     * <p>heading = π：朝左驶入红方停靠区。
+     */
+    public static Pose2d StopPoseRedMirrorY = new Pose2d(-(72 - 24 - 9), -(72 - 8.81968504), Math.PI);
+
+    /**
+     * MirrorY 蓝队专用停靠位姿：{@link #StopPoseRedMirrorY} 的原点中心对称 (x,y)→(-x,-y)、heading→heading+π。
+     * 推导：(39, 63.18, 0)，朝右驶入蓝方停靠区。
+     */
+    public static Pose2d StopPoseBlueMirrorY = new Pose2d(72 - 24 - 9, 72 - 8.81968504, 0);
     /**
      * 红队首个自动发射区域（单位：英寸，凸多边形顶点）。
      * 顶点：(24,-12)、(48,-30)、(48,-3)、(72,-30)、(72,-3)。
@@ -212,26 +226,27 @@ public class HypParams {
     );
 
     /**
-     * Hive 禁线（红队）：(24,-24) 与 (-24,-24) 两点间线段。机器人（含整机轮廓）不得与其接触。
+     * Hive 禁线（红队）：(26,-24) 与 (-26,-24) 两点间线段，两端比 Hive 矩形各延长 2 in。
+     * 机器人（含整机轮廓）不得与其接触。
      * 蓝队为其中心对称线段（{@link #HiveForbiddenLineBlueA}/{@link #HiveForbiddenLineBlueB}）。
      */
-    public static Vector2D HiveForbiddenLineRedA = new Vector2D(24, -24);
-    public static Vector2D HiveForbiddenLineRedB = new Vector2D(-24, -24);
+    public static Vector2D HiveForbiddenLineRedA = new Vector2D(26, -24);
+    public static Vector2D HiveForbiddenLineRedB = new Vector2D(-26, -24);
     /**
-     * Hive 禁线（蓝队）：中心对称后为 (-24,24) 与 (24,24) 两点间线段。
+     * Hive 禁线（蓝队）：中心对称后为 (-26,24) 与 (26,24) 两点间线段，两端各延长 2 in。
      */
-    public static Vector2D HiveForbiddenLineBlueA = new Vector2D(-24, 24);
-    public static Vector2D HiveForbiddenLineBlueB = new Vector2D(24, 24);
+    public static Vector2D HiveForbiddenLineBlueA = new Vector2D(-26, 24);
+    public static Vector2D HiveForbiddenLineBlueB = new Vector2D(26, 24);
 
     /**
      * Hive 避让安全间隙（英寸）：<b>整机轮廓</b>与 Hive 矩形边界 / <b>Hive 禁线</b>之间必须保留的
      * 最小距离。用于 {@code HiveRoutePlanner} 的全部绕行车道、绕角弧线半径与「直线是否可行」判定
      * （判定阈值 = {@link #chassisHalfWidthIn} + 本值，即以底盘中心到禁线的距离计）。
      *
-     * <p>取 4.0：规则要求整机不得越过禁线，机器人定位有 ±1~2 in 漂移，留 4 in 可保证
-     * 实车任何时刻的轮廓都处在「距禁线 4 in 之外」的区域。需实机标定。
+     * <p>取 5.0：规则要求整机不得越过禁线，机器人定位有 ±1~2 in 漂移，留 5 in 可保证
+     * 实车任何时刻的轮廓都处在「距禁线 5 in 之外」的区域。需实机标定。
      */
-    public static double hiveAvoidClearanceIn = 4.0;
+    public static double hiveAvoidClearanceIn = 5.0;
 
     /**
      * 自动发射射速人工微调（tick/s，<b>正 = 加快，负 = 减慢</b>，默认 0）。

@@ -62,8 +62,8 @@ public class AutoBlueTakeGroundballMirrorY extends LinearOpMode {
     private final TeamColor teamColor = TeamColor.BLUE;
     /** 蓝队起始位姿的 y 轴镜像：(41.3, 55, π) */
     private final Pose2d startPose = HypParams.startPoseBlueMirrorY;
-    /** 蓝队固定停靠位姿 */
-    private final Pose2d stopPose = HypParams.StopPoseBlue;
+    /** 蓝队 MirrorY 专用停靠位姿 */
+    private final Pose2d stopPose = HypParams.StopPoseBlueMirrorY;
     /** 固定预瞄准球门 */
     private final Pose2d fixedGoal = HypParams.BlueAudienceUp;
     /** 地面吸球起点（蓝方） */

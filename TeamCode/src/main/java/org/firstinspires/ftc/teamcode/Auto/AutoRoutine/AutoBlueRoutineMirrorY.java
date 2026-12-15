@@ -30,14 +30,13 @@ import org.firstinspires.ftc.teamcode.utility.RobotStateStore;
 import org.firstinspires.ftc.teamcode.utility.Vector2D;
 
 /**
- * 蓝队自动阶段 —— <b>规定路线（AutoRoutine · y 轴镜像起点 · 改开局：经 Hive 前往第一发射区发射）</b>。
+ * 蓝队自动阶段 —— <b>规定路线（AutoRoutine · MirrorY 起点 · 开局原地发射）</b>。
  *
- * <p>与 {@link AutoBlueRoutine} 后半段流程一致，唯一区别是<b>开局策略</b>：
- * 先经 Hive 底部前往第一发射区（ShootFirstAreaBlue）发射，之后按正常规定路线执行。
- * 起始位姿为 {@link HypParams#startPoseBlueMirrorY}（原起点关于 y 轴镜像）。
+ * <p>起始位姿为 {@link HypParams#startPoseBlueMirrorY}（已固定位于第二发射区域），
+ * 开局直接原地瞄准发射，之后按正常规定路线执行。
  *
  * <pre>
- *   经 Hive 前往第一发射区 → 原地瞄准发射 × {@link #START_SHOTS}（可用 gamepad1.X 关闭）
+ *   原地瞄准发射 × {@link #START_SHOTS}（可用 gamepad1.X 关闭）
  *     → 吃球 1 → 经 Hive 前往第二发射区域固定点 → 发射
  *     → 吃球 2 → 经 Hive 前往第二发射区域固定点 → 发射
  *     → 前往固定停靠位姿
@@ -49,10 +48,8 @@ public class AutoBlueRoutineMirrorY extends LinearOpMode {
 
     /** 规定路线状态机 */
     private enum RoutineState {
-        /** 经 Hive 前往第一发射区（开局第一个动作） */
-        TO_SHOOT_1,
-        /** 第一发射区原地瞄准发射 */
-        AIM_SHOOT_1,
+        /** 原地瞄准发射（开局，MirrorY 起点已在第二发射区域） */
+        START_SHOOT,
         /** 前往取球点（按 {@link #round} 选择） */
         TO_EAT,
         /** 吃球 */
@@ -84,12 +81,12 @@ public class AutoBlueRoutineMirrorY extends LinearOpMode {
     private final TeamColor teamColor = TeamColor.BLUE;
     /** 蓝队起始位姿的 y 轴镜像：(41.3, 55, π) */
     private final Pose2d startPose = HypParams.startPoseBlueMirrorY;
-    /** 蓝队固定停靠位姿 */
-    private final Pose2d stopPose = HypParams.StopPoseBlue;
+    /** 蓝队 MirrorY 专用停靠位姿 */
+    private final Pose2d stopPose = HypParams.StopPoseBlueMirrorY;
     /** 固定预瞄准球门（规定路线不做动态切换） */
     private final Pose2d fixedGoal = HypParams.BlueAudienceUp;
 
-    private RoutineState currentState = RoutineState.TO_SHOOT_1;
+    private RoutineState currentState = RoutineState.START_SHOOT;
     private int shotsFired = 0;
     private boolean parkScheduled = false;
     /** 是否正在执行禁区脱困（脱困期间不投递常规动作） */
@@ -161,30 +158,15 @@ public class AutoBlueRoutineMirrorY extends LinearOpMode {
             }
             if (!actionRunner.isBusy() && !zoneEscapeActive) {
                 switch (currentState) {
-                    case TO_SHOOT_1:
-                        if (startShoot) {
-                            // 经 Hive 底部前往距离最近的发射区域（起点在 y 轴镜像位，
-                            // ShootFirstAreaBlue 更近，GoToNearestShootAreaViaHiveAction 自动选它）
-                            actionRunner.add(new GoToNearestShootAreaViaHiveAction(
-                                    teamColor, fixedGoal, sweeper));
-                            currentState = RoutineState.AIM_SHOOT_1;
-                        } else {
-                            // 不开开局发射 → 直接进入吃球循环
-                            currentState = RoutineState.TO_EAT;
-                        }
-                        break;
-
-                    case AIM_SHOOT_1:
-                        sweeper.raiseShovelIfNotUp();
-                        if (shotsFired < START_SHOTS) {
+                    case START_SHOOT:
+                        if (startShoot && shotsFired < START_SHOTS) {
+                            sweeper.raiseShovelIfNotUp();
                             actionRunner.add(AutoAimAction.opening(drive, turret, sweeper));
                             shotsFired = START_SHOTS;
-                            // 同一状态继续发射（startShoot 循环内逐发 aim）
-                        } else {
-                            // 开局发射完成 → 进入原规定路线的吃球循环
-                            round = 1;
-                            currentState = RoutineState.TO_EAT;
                         }
+                        // 开局发射完成（或跳过）→ 进入吃球循环
+                        round = 1;
+                        currentState = RoutineState.TO_EAT;
                         break;
 
                     case TO_EAT:

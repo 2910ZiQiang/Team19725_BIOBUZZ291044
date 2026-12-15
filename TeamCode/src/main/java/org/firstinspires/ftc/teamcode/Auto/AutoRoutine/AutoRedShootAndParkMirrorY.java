@@ -47,8 +47,8 @@ public class AutoRedShootAndParkMirrorY extends LinearOpMode {
     private final TeamColor teamColor = TeamColor.RED;
     /** 红队起始位姿的 y 轴镜像：(41.3, -55, π) */
     private final Pose2d startPose = HypParams.startPoseRedMirrorY;
-    /** 红队固定停靠位姿 */
-    private final Pose2d stopPose = HypParams.StopPoseRed;
+    /** 红队 MirrorY 专用停靠位姿 */
+    private final Pose2d stopPose = HypParams.StopPoseRedMirrorY;
 
     /** 状态：IDLE 待机、SHOOTING 发射中、PARKING 停靠、STOP 结束 */
     private enum State { IDLE, SHOOTING, PARKING, STOP }
