@@ -21,7 +21,7 @@ import org.firstinspires.ftc.teamcode.utility.ActionRunner;
  *
  * <p><b>主控（gamepad1）</b>
  * <ul>
- *   <li>左摇杆 → 底盘平移；右摇杆 X → 底盘旋转</li>
+ *   <li>左摇杆 → 底盘平移；右摇杆 X → 底盘旋转；按住左摇杆按键 → 请求解除功率限制（需电压足够）</li>
  *   <li>LT / RT（按住） → 车头指向球门：LT = AudienceUp，RT = AudienceDown，松开恢复常规驾驶</li>
  *   <li>X → 切换无头模式</li>
  *   <li>A（按住） → 底盘静止并放下刹车；松开后把定位重设到蓝方 ResetPose</li>
@@ -54,6 +54,7 @@ public class TeleOpBlueGP1 extends LinearOpMode {
         telemetry.addData("Init Pose", "%.2f, %.2f, %.1f deg",
                 initPose.position.x, initPose.position.y, Math.toDegrees(initPose.heading.toDouble()));
         telemetry.addData("Left Stick", "Chassis Drive");
+        telemetry.addData("Left Stick Button", "Boost (release power limit, voltage permitting)");
         telemetry.addData("Right Stick X", "Chassis Rotation (disabled while aiming)");
         telemetry.addData("Left / Right Trigger", "Aim goal: LT = AudienceUp, RT = AudienceDown (hold)");
         telemetry.addData("X", "Toggle No-Head Mode");
@@ -76,6 +77,8 @@ public class TeleOpBlueGP1 extends LinearOpMode {
             }
 
             // ======== P1：底盘 ========
+            // 功率限制：按住 GP1 左摇杆登记"本帧请求解除"（是否真的解除由 Chassis 按电压判定）
+            chassis.setBoostRequested(gamepad1.left_stick_button);
             if (gamepad1.left_trigger > 0.5) {
                 chassis.update(gamepad1.left_stick_x, gamepad1.left_stick_y, HypParams.BlueAudienceUp);
             } else if (gamepad1.right_trigger > 0.5) {
