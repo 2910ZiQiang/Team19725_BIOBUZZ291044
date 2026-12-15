@@ -278,6 +278,8 @@ public abstract class TeleOpMainBase extends LinearOpMode {
             if (autoAim && gamepad2.a) {
                 chassis.stop(true);
             }
+            // 功率限制：按住 GP1 左摇杆登记"本帧请求解除"（是否真的解除由 Chassis 按电压判定）
+            chassis.setBoostRequested(gamepad1.left_stick_button);
             if (gamepad1.left_trigger > 0.5) {
                 chassis.update(gamepad1.left_stick_x, gamepad1.left_stick_y, chassisAimGoal(true));
             } else if (gamepad1.right_trigger > 0.5) {
