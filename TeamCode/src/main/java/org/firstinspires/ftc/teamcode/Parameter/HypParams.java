@@ -263,13 +263,13 @@ public class HypParams {
      * todo:红队重置姿态（单位：英寸，弧度）
      * 包含初始位置(x, y)和初始朝向(theta)
      */
-    public static Pose2d ResetPoseRed = new Pose2d(63, -60.7, -Math.PI/2);
+    public static Pose2d ResetPoseRed = new Pose2d(63, -61.25, -Math.PI/2);
 
     /**
      * todo:蓝队重置姿态（单位：英寸，弧度）
      * 包含初始位置(x, y)和初始朝向(theta)
      */
-    public static Pose2d ResetPoseBlue = new Pose2d(63, 60.7, Math.PI/2);
+    public static Pose2d ResetPoseBlue = new Pose2d(-63, 61.25, Math.PI/2);
 
     /**
      * 初始操控模式标志

@@ -80,13 +80,28 @@ public class Chassis {
     /** 指定位姿与运行阶段；阶段参数必须在 RobotPosition 创建 MecanumDrive 前设置。 */
     public Chassis(HardwareMap hardwareMap, TeamColor teamColor, ActionRunner actionRunner,
                    Telemetry telemetry, Pose2d startPose, boolean isTeleOp) {
+        this(hardwareMap, teamColor, actionRunner, telemetry, startPose, isTeleOp, false);
+    }
+
+    /**
+     * 指定位姿、运行阶段与定位方式。
+     *
+     * @param pinpointOnly true = 仅用 Pinpoint 里程计定位（不创建 Limelight / 不访问 Hub IMU，
+     *                     不做融合），用于一操练习等场景；false = 原融合定位（Limelight + Pinpoint + EKF）
+     */
+    public Chassis(HardwareMap hardwareMap, TeamColor teamColor, ActionRunner actionRunner,
+                   Telemetry telemetry, Pose2d startPose, boolean isTeleOp, boolean pinpointOnly) {
         this.teamColor = teamColor;
         if (isTeleOp) {
             MecanumDrive.useTeleOpProfile();
         } else {
             MecanumDrive.useAutoProfile();
         }
-        RobotPosition.RobotPositioninit(hardwareMap, startPose, teamColor);
+        if (pinpointOnly) {
+            RobotPosition.RobotPositioninitPinpoint(hardwareMap, startPose, teamColor);
+        } else {
+            RobotPosition.RobotPositioninit(hardwareMap, startPose, teamColor);
+        }
         this.drive = RobotPosition.getInstance().getDrive();
         this.actionRunner = actionRunner;
         this.telemetry = telemetry;
