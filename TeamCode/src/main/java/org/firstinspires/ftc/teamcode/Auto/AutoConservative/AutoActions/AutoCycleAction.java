@@ -54,7 +54,8 @@ public class AutoCycleAction implements Action {
     private final Sweeper sweeper;
 
     /** 炮台控制器（用于自动瞄准与发射） */
-    private final Turret turret;
+    private final Turret turretBig;
+    private final Turret turretSmall;
 
     /** 预瞄准的球门目标点（用于发射区域终点航向，与 {@code Chassis} 自动瞄准一致） */
     private final Pose2d goal;
@@ -73,8 +74,9 @@ public class AutoCycleAction implements Action {
     /**
      * 默认构造：去「另一发射区域」（与当前所在区域相反）。
      */
-    public AutoCycleAction(TeamColor teamColor, Sweeper sweeper, Turret turret, Pose2d goal) {
-        this(teamColor, sweeper, turret, goal, 0);
+    public AutoCycleAction(TeamColor teamColor, Sweeper sweeper, Turret turretBig,
+                           Turret turretSmall, Pose2d goal) {
+        this(teamColor, sweeper, turretBig, turretSmall, goal, 0);
     }
 
     /**
@@ -82,9 +84,10 @@ public class AutoCycleAction implements Action {
      *
      * @param goFirstShootArea true=第一发射区域（FIRST=1），false=另一发射区域（0，默认）
      */
-    public AutoCycleAction(TeamColor teamColor, Sweeper sweeper, Turret turret, Pose2d goal,
-                           boolean goFirstShootArea) {
-        this(teamColor, sweeper, turret, goal, goFirstShootArea ? GoToShootAreaAction.FIRST : 0);
+    public AutoCycleAction(TeamColor teamColor, Sweeper sweeper, Turret turretBig,
+                           Turret turretSmall, Pose2d goal, boolean goFirstShootArea) {
+        this(teamColor, sweeper, turretBig, turretSmall, goal,
+                goFirstShootArea ? GoToShootAreaAction.FIRST : 0);
     }
 
     /**
@@ -94,11 +97,12 @@ public class AutoCycleAction implements Action {
      * @param goal                 预瞄准的单个球门目标点
      * @param targetShootAreaIndex 目标发射区域序号：0=otherShootArea，1=FIRST，2=SECOND
      */
-    public AutoCycleAction(TeamColor teamColor, Sweeper sweeper, Turret turret, Pose2d goal,
-                           int targetShootAreaIndex) {
+    public AutoCycleAction(TeamColor teamColor, Sweeper sweeper, Turret turretBig,
+                           Turret turretSmall, Pose2d goal, int targetShootAreaIndex) {
         this.teamColor = teamColor;
         this.sweeper = sweeper;
-        this.turret = turret;
+        this.turretBig = turretBig;
+        this.turretSmall = turretSmall;
         this.goal = goal;
         this.targetShootAreaIndex = targetShootAreaIndex;
     }
@@ -137,12 +141,13 @@ public class AutoCycleAction implements Action {
         }
         final Pose2d finalShootTarget = shootTarget;
         steps.add(new DeferredAction(() -> new ApproachPreloadAction(
-                buildLegToShootArea(finalShootTarget), turret, finalShootTarget)));
+                buildLegToShootArea(finalShootTarget), turretBig, turretSmall, finalShootTarget)));
 
         if (includeAim) {
             MecanumDrive drive = RobotPosition.getInstance().getDrive();
             // 到达发射区后先检查抬升侧：不在抬升侧则自动改去另一发射区域再瞄准发射
-            steps.add(new LiftedSideAimShootAction(teamColor, drive, turret, sweeper, false, true));
+            steps.add(new LiftedSideAimShootAction(teamColor, drive, turretBig, turretSmall,
+                    sweeper, false, true));
         }
 
         return new SequentialAction(steps);

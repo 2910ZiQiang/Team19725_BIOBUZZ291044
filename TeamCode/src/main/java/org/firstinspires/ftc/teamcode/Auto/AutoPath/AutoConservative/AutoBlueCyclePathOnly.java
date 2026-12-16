@@ -96,7 +96,7 @@ public class AutoBlueCyclePathOnly extends LinearOpMode {
         // 首个周期：取球点（绕开 Hive） → 发射区域（经 Hive 正下方）
         actionRunner.add(new GoToUnvisitedEatPointAvoidHiveAction(teamColor, null));
         actionRunner.add(new GoToShootAreaAction(teamColor,
-                computeTargetAreaForCycle(cycleCount), currentGoal(), true, null));
+                computeTargetAreaForCycle(cycleCount), currentGoal(), true, null, null));
 
         while (opModeIsActive() && currentState != AutoState.STOP) {
             RobotPosition.getInstance().update();
@@ -130,7 +130,7 @@ public class AutoBlueCyclePathOnly extends LinearOpMode {
                     case CYCLE:
                         actionRunner.add(new GoToUnvisitedEatPointAvoidHiveAction(teamColor, null));
                         actionRunner.add(new GoToShootAreaAction(teamColor,
-                                computeTargetAreaForCycle(cycleCount), currentGoal(), true, null));
+                                computeTargetAreaForCycle(cycleCount), currentGoal(), true, null, null));
                         cycleCount++;
                         break;
                     case PARKING:

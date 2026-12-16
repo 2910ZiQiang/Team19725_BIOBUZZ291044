@@ -46,15 +46,17 @@ public abstract class ActionTestBase extends LinearOpMode {
     /**
      * 子类在 {@link #createTestAction()} 里构造的炮台（可为 null）。
      *
-     * <p>由子类调用 {@link #publishTurretTelemetry(Turret)} 登记，主循环每帧替它
+     * <p>由子类调用 {@link #publishTurretTelemetry(Turret, Turret)} 登记，主循环每帧替它
      * 调 {@link Turret#setTelemetry()}，保证自动阶段飞轮目标/当前/duty 分解同样上报
      * （见 FTC_Format.md「飞轮遥测规范」）。
      */
-    protected Turret telemetryTurret;
+    protected Turret telemetryTurretBig;
+    protected Turret telemetryTurretSmall;
 
     /** 登记需要每帧上报遥测的炮台（子类构造后调用一次即可） */
-    protected void publishTurretTelemetry(Turret turret) {
-        this.telemetryTurret = turret;
+    protected void publishTurretTelemetry(Turret turretBig, Turret turretSmall) {
+        this.telemetryTurretBig = turretBig;
+        this.telemetryTurretSmall = turretSmall;
     }
 
     /** Driver Station 中显示的测试名称（遥测用） */
@@ -171,8 +173,11 @@ public abstract class ActionTestBase extends LinearOpMode {
             telemetry.addData("x", pose.position.x);
             telemetry.addData("y", pose.position.y);
             telemetry.addData("heading(deg)", Math.toDegrees(pose.heading.toDouble()));
-            if (telemetryTurret != null) {
-                telemetryTurret.setTelemetry();
+            if (telemetryTurretBig != null) {
+                telemetryTurretBig.setTelemetry();
+            }
+            if (telemetryTurretSmall != null) {
+                telemetryTurretSmall.setTelemetry();
             }
             telemetry.update();
 

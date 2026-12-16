@@ -15,7 +15,8 @@ import org.firstinspires.ftc.teamcode.Processors.RobotPosition.RobotPosition;
 import org.firstinspires.ftc.teamcode.RoadRunner.MecanumDrive;
 
 /**
- * 自动瞄准与发射 Action：<b>底盘完全不动</b>，由 {@link Turret} 独立完成瞄准与发射。
+ * 自动瞄准与发射 Action：<b>底盘完全不动</b>，由两个独立 {@link Turret} 分别瞄准，
+ * 大球只预载、小球负责发射。
  *
  * <p>发射时序由本 Action 直接编排（不再依赖 TriggerGate 的默认 0.15 s 保持），支持两种模式：
  * <ul>
@@ -25,11 +26,6 @@ import org.firstinspires.ftc.teamcode.RoadRunner.MecanumDrive;
  *       每次判定就绪后开 <b>一次</b>扳机，保持 {@link #singleShotHoldSec}（默认 1.5 s，可改），
  *       关闭 {@link #singleShotGapSec} 后再次等待就绪，开下一次扳机。</li>
  * </ul>
- *
- * <p>「就绪」= 平转到位 + 飞轮达到解算转速 + 俯仰到位 + 射程有效，由
- * {@link Turret#update(boolean, boolean, boolean, boolean)} 的 {@link Turret.FireReady} 给出。
- * 本 Action 在等待阶段传 {@code allowFire=false}（只预载、不扣扳机），就绪后才允许扣扳机，
- * 因此不会出现「飞轮没到位就出球」。
  *
  * <p>扳机时长由临时改写 {@link Turret#fireHoldTime} 实现：保持窗口内即使转速/俯仰出现
  * 逐帧抖动，扳机也不会提前断开；结束时恢复原值。
@@ -87,7 +83,8 @@ public class AutoAimAction implements Action {
     }
 
     private final MecanumDrive drive;
-    private final Turret turret;
+    private final Turret turretBig;
+    private final Turret turretSmall;
     private final Sweeper sweeper;   // 可选集球器；非空时在发射期间自动送球
     private final FireMode mode;
     private final int shotCount;
@@ -97,7 +94,6 @@ public class AutoAimAction implements Action {
     private ElapsedTime totalTimer;
     private ElapsedTime phaseTimer;
     private boolean initialized = false;
-    private Turret.AimMode savedAimMode = null;
     private Phase phase = Phase.WAIT_READY;
     private int shotsDone = 0;
     private boolean finished = false;
@@ -109,46 +105,51 @@ public class AutoAimAction implements Action {
      *
      * <p>一个 Action 即完成整组开局发射，调用方只需排队一次。
      */
-    public static AutoAimAction opening(MecanumDrive drive, Turret turret, Sweeper sweeper) {
+    public static AutoAimAction opening(MecanumDrive drive, Turret turretBig,
+                                        Turret turretSmall, Sweeper sweeper) {
         if (openingBurstMode) {
-            return new AutoAimAction(drive, turret, sweeper, FireMode.BURST, burstHoldSec, 1,
-                    openingAimWaitTimeoutMs);
+            return new AutoAimAction(drive, turretBig, turretSmall, sweeper,
+                    FireMode.BURST, burstHoldSec, 1, openingAimWaitTimeoutMs);
         }
-        return new AutoAimAction(drive, turret, sweeper, FireMode.SINGLE,
+        return new AutoAimAction(drive, turretBig, turretSmall, sweeper, FireMode.SINGLE,
                 singleShotHoldSec, Math.max(1, singleShotCount), openingAimWaitTimeoutMs);
     }
 
     /** 单发模式：共 {@code shots} 次，每次扳机 {@link #singleShotHoldSec} 秒。 */
-    public static AutoAimAction singleShots(MecanumDrive drive, Turret turret,
-                                           Sweeper sweeper, int shots) {
-        return new AutoAimAction(drive, turret, sweeper, FireMode.SINGLE,
+    public static AutoAimAction singleShots(MecanumDrive drive, Turret turretBig,
+                                           Turret turretSmall, Sweeper sweeper, int shots) {
+        return new AutoAimAction(drive, turretBig, turretSmall, sweeper, FireMode.SINGLE,
                 singleShotHoldSec, Math.max(1, shots), aimWaitTimeoutMs);
     }
 
     /**
-     * @param drive  底盘（用于每帧下发 0 速度保持静止）
-     * @param turret 炮台控制器
+     * @param drive       底盘（用于每帧下发 0 速度保持静止）
+     * @param turretBig   大炮台（自动阶段仅预载，不发射）
+     * @param turretSmall 小炮台（自动阶段负责发射）
      */
-    public AutoAimAction(MecanumDrive drive, Turret turret) {
-        this(drive, turret, null);
+    public AutoAimAction(MecanumDrive drive, Turret turretBig, Turret turretSmall) {
+        this(drive, turretBig, turretSmall, null);
     }
 
     /**
      * 预设的单次发射：单发模式 1 次，扳机保持 {@link #singleShotHoldSec}。
      * 用于循环中「每次到发射区打一发」等场景。
      *
-     * @param drive   底盘（用于每帧下发 0 速度保持静止）
-     * @param turret  炮台控制器
-     * @param sweeper 集球器；非空时本 Action 在扳机释放期间强制 {@link Sweeper#setGiveBall()} 送球
+     * @param drive       底盘（用于每帧下发 0 速度保持静止）
+     * @param turretBig   大炮台（仅预载）
+     * @param turretSmall 小炮台（发射）
+     * @param sweeper     集球器；非空时本 Action 在扳机释放期间强制 {@link Sweeper#setGiveBall()} 送球
      */
-    public AutoAimAction(MecanumDrive drive, Turret turret, Sweeper sweeper) {
-        this(drive, turret, sweeper, FireMode.SINGLE, singleShotHoldSec, 1, aimWaitTimeoutMs);
+    public AutoAimAction(MecanumDrive drive, Turret turretBig, Turret turretSmall, Sweeper sweeper) {
+        this(drive, turretBig, turretSmall, sweeper, FireMode.SINGLE,
+                singleShotHoldSec, 1, aimWaitTimeoutMs);
     }
 
-    private AutoAimAction(MecanumDrive drive, Turret turret, Sweeper sweeper,
+    private AutoAimAction(MecanumDrive drive, Turret turretBig, Turret turretSmall, Sweeper sweeper,
                           FireMode mode, double holdSec, int shotCount, long aimWaitMs) {
         this.drive = drive;
-        this.turret = turret;
+        this.turretBig = turretBig;
+        this.turretSmall = turretSmall;
         this.sweeper = sweeper;
         this.mode = mode;
         this.holdSec = Math.max(0.05, holdSec);
@@ -164,11 +165,10 @@ public class AutoAimAction implements Action {
         if (!initialized) {
             totalTimer = new ElapsedTime();
             phaseTimer = new ElapsedTime();
-            // 自动阶段锁定小炮台：保存原模式 → 强制 SMALL → 结束时恢复
-            savedAimMode = turret.getAimMode();
-            turret.setAimMode(Turret.AimMode.SMALL);
+            // 自动阶段：两个炮台独立瞄准，大球只预载、小球负责发射
             // 临时把 TriggerGate 的最短保持设为本次扳机时长：保持窗口内不受就绪抖动影响
-            turret.setFireHoldTimeOverride(holdSec);
+            turretBig.setFireHoldTimeOverride(holdSec);
+            turretSmall.setFireHoldTimeOverride(holdSec);
             phase = Phase.WAIT_READY;
             phaseTimer.reset();
             initialized = true;
@@ -179,9 +179,10 @@ public class AutoAimAction implements Action {
 
         // 仅在「等待扳机打开 / 保持中」允许扣扳机；其余阶段只预载，确保飞轮与瞄准先到位
         boolean triggerEnabled = phase == Phase.WAIT_TRIGGER || phase == Phase.HOLDING;
-        Turret.FireReady ready = turret.update(allowFire && triggerEnabled, preload, false, false);
+        boolean bigReady = turretBig.update(false, preload, false);
+        boolean smallReady = turretSmall.update(allowFire && triggerEnabled, preload, false);
 
-        boolean firing = turret.isBigFiring() || turret.isSmallFiring();
+        boolean firing = turretSmall.isFiring();
         if (sweeper != null) {
             if (firing) {
                 sweeper.setGiveBall();
@@ -195,11 +196,11 @@ public class AutoAimAction implements Action {
         switch (phase) {
             case WAIT_READY:
                 // 飞轮达到速度 + 瞄准到位后才允许开扳机
-                if (ready.big || ready.small) {
+                if (smallReady) {
                     phase = Phase.WAIT_TRIGGER;
                     phaseTimer.reset();
                 } else if (phaseMs >= aimWaitMs) {
-                    finish(packet, ready, "AimTimeout");
+                    finish(packet, bigReady, smallReady, "AimTimeout");
                     return false;
                 }
                 break;
@@ -210,7 +211,7 @@ public class AutoAimAction implements Action {
                     phase = Phase.HOLDING;
                     phaseTimer.reset();
                 } else if (phaseMs >= aimWaitMs) {
-                    finish(packet, ready, "FireTimeout");
+                    finish(packet, bigReady, smallReady, "FireTimeout");
                     return false;
                 }
                 break;
@@ -219,7 +220,7 @@ public class AutoAimAction implements Action {
                 if (phaseMs >= (long) (holdSec * 1000)) {
                     shotsDone++;
                     if (mode == FireMode.BURST || shotsDone >= shotCount) {
-                        finish(packet, ready, "Fired");
+                        finish(packet, bigReady, smallReady, "Fired");
                         return false;
                     }
                     phase = Phase.GAP;   // 单发模式：先关扳机，间隔后再等待就绪
@@ -240,7 +241,7 @@ public class AutoAimAction implements Action {
 
         long elapsedMs = (long) totalTimer.milliseconds();
         if (elapsedMs >= timeoutMs) {
-            finish(packet, ready, "Timeout");
+            finish(packet, bigReady, smallReady, "Timeout");
             return false;
         }
 
@@ -248,27 +249,24 @@ public class AutoAimAction implements Action {
         packet.put("AutoAim phase", phase.name());
         packet.put("AutoAim hold(s)", holdSec);
         packet.put("AutoAim shots", shotsDone + "/" + shotCount);
-        packet.put("AutoAim big ready", ready.big);
-        packet.put("AutoAim small ready", ready.small);
+        packet.put("AutoAim big ready", bigReady);
+        packet.put("AutoAim small ready", smallReady);
         packet.put("AutoAim firing", firing);
         packet.put("AutoAim elapsed(ms)", elapsedMs);
         return true;
     }
 
-    /** 结束：底盘停止，炮台停止（停飞轮、关扳机），集球器停转，恢复扳机保持与瞄准模式 */
-    private void finish(TelemetryPacket packet, Turret.FireReady ready, String status) {
+    /** 结束：底盘停止，炮台停止（停飞轮、关扳机），集球器停转，恢复扳机保持 */
+    private void finish(TelemetryPacket packet, boolean bigReady, boolean smallReady, String status) {
         drive.setDrivePowers(new PoseVelocity2d(new Vector2d(0, 0), 0));
-        turret.stop();
+        turretBig.stop();
+        turretSmall.stop();
         if (sweeper != null) {
             sweeper.setStop();
             sweeper.update();
         }
-        turret.setFireHoldTimeOverride(0);
-        // 恢复进入前的瞄准模式（自动阶段强制 SMALL，手动阶段可能是 BOTH/BIG）
-        if (savedAimMode != null) {
-            turret.setAimMode(savedAimMode);
-            savedAimMode = null;
-        }
+        turretBig.setFireHoldTimeOverride(0);
+        turretSmall.setFireHoldTimeOverride(0);
         finished = true;
         lastStatus = status;
         lastShotsDone = shotsDone;
@@ -276,8 +274,8 @@ public class AutoAimAction implements Action {
         packet.put("AutoAim", status);
         packet.put("AutoAim mode", mode.name());
         packet.put("AutoAim shots", shotsDone + "/" + shotCount);
-        packet.put("AutoAim big ready", ready.big);
-        packet.put("AutoAim small ready", ready.small);
+        packet.put("AutoAim big ready", bigReady);
+        packet.put("AutoAim small ready", smallReady);
         packet.put("AutoAim elapsed(ms)", (long) totalTimer.milliseconds());
     }
 }

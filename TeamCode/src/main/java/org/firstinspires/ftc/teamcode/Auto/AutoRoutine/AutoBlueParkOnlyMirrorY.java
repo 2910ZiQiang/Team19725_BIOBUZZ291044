@@ -33,7 +33,8 @@ public class AutoBlueParkOnlyMirrorY extends LinearOpMode {
     private MecanumDrive drive;
     private Chassis chassis;
     private Sweeper sweeper;
-    private Turret turret;
+    private Turret turretBig;
+    private Turret turretSmall;
 
     /** 队伍颜色（蓝方） */
     private final TeamColor teamColor = TeamColor.BLUE;
@@ -55,7 +56,8 @@ public class AutoBlueParkOnlyMirrorY extends LinearOpMode {
         chassis = new Chassis(hardwareMap, teamColor, actionRunner, telemetry, startPose, false, true);
         drive = RobotPosition.getInstance().getDrive();
         sweeper = new Sweeper(hardwareMap, telemetry);
-        turret = new Turret(hardwareMap, telemetry);
+        turretBig = new Turret(hardwareMap, telemetry, Turret.Side.BIG);
+        turretSmall = new Turret(hardwareMap, telemetry, Turret.Side.SMALL);
 
         telemetry.addData("Status", "Initialized");
         telemetry.addData("Team", teamColor);
@@ -79,7 +81,8 @@ public class AutoBlueParkOnlyMirrorY extends LinearOpMode {
 
             // 剩 3s → 调度停靠
             if (!parkScheduled && remainingMs <= HypParams.PARK_TIME_THRESHOLD_MS) {
-                turret.stop();
+                turretBig.stop();
+                turretSmall.stop();
                 sweeper.setStop();
                 sweeper.update();
                 actionRunner.clear();
@@ -100,7 +103,8 @@ public class AutoBlueParkOnlyMirrorY extends LinearOpMode {
 
             // 停靠阶段炮台复位：停靠一旦调度，每帧都把炮台压回收纳姿态
             if (parkScheduled) {
-                turret.updateStow();
+                turretBig.updateStow();
+                turretSmall.updateStow();
             }
 
             Pose2d pose = RobotPosition.getInstance().getPose2d();
@@ -109,7 +113,8 @@ public class AutoBlueParkOnlyMirrorY extends LinearOpMode {
             telemetry.addData("x", pose.position.x);
             telemetry.addData("y", pose.position.y);
             telemetry.addData("heading(deg)", Math.toDegrees(pose.heading.toDouble()));
-            turret.setTelemetry();
+            turretBig.setTelemetry();
+            turretSmall.setTelemetry();
             telemetry.update();
         }
 
@@ -117,7 +122,8 @@ public class AutoBlueParkOnlyMirrorY extends LinearOpMode {
 
         sweeper.setStop();
         sweeper.update();
-        turret.stop();
+        turretBig.stop();
+        turretSmall.stop();
         chassis.stop();
         chassis.update(0, 0, 0);
     }

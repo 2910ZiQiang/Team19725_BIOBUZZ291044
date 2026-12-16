@@ -83,6 +83,71 @@ public final class AimGeometry {
     }
 
     /**
+     * 单个炮台指向球门两端点连线的角平分线的车体相对方位角（弧度，(-π, π]）。
+     *
+     * <p>球门两端点为 {@code (goal.x, goal.y ± halfWidth)}。两端点方向夹角为 180°
+     * （单位向量和退化）时，取垂直于球门线段且指向 {@code fieldCenter} 所在一侧的方向
+     * （法向与 {@code fieldCenter − turretPos} 点积为负则翻转；恰为 0 时保持 +n 兜底）。
+     *
+     * @param pose       车辆位姿
+     * @param turretPos  该炮台旋转中心地面投影的场坐标
+     * @param goalPose   球门位姿（仅 position.x / position.y 有效）
+     * @param halfWidth  球门半宽（in）
+     * @param fieldCenter 场地中心（通常为原点），用于退化时选择半侧
+     * @return 车体相对方位角；输入退化（炮台与端点重合等）时返回 NaN
+     */
+    public static double bisectorToGoalYaw(Pose2d pose, Vector2D turretPos,
+                                           Pose2d goalPose, double halfWidth,
+                                           Vector2D fieldCenter) {
+        if (pose == null || turretPos == null || goalPose == null || fieldCenter == null) {
+            return Double.NaN;
+        }
+        double goalX = goalPose.position.x;
+        double goalY = goalPose.position.y;
+        Vector2D ePlus = new Vector2D(goalX, goalY + halfWidth);
+        Vector2D eMinus = new Vector2D(goalX, goalY - halfWidth);
+
+        double uxPlus = ePlus.getX() - turretPos.getX();
+        double uyPlus = ePlus.getY() - turretPos.getY();
+        double lenPlus = Math.hypot(uxPlus, uyPlus);
+        double uxMinus = eMinus.getX() - turretPos.getX();
+        double uyMinus = eMinus.getY() - turretPos.getY();
+        double lenMinus = Math.hypot(uxMinus, uyMinus);
+        if (!(lenPlus > 1e-9) || !(lenMinus > 1e-9)) {
+            return Double.NaN;
+        }
+        uxPlus /= lenPlus;
+        uyPlus /= lenPlus;
+        uxMinus /= lenMinus;
+        uyMinus /= lenMinus;
+
+        double wx = uxPlus + uxMinus;
+        double wy = uyPlus + uyMinus;
+        double fieldYaw;
+        if (Math.hypot(wx, wy) > 1e-4) {
+            fieldYaw = Math.atan2(wy, wx);
+        } else {
+            // 两端点方向相反（约 180°退化）：取球门线段法向，指向场地中心所在半侧
+            double sx = eMinus.getX() - ePlus.getX();
+            double sy = eMinus.getY() - ePlus.getY();
+            double segLen = Math.hypot(sx, sy);
+            if (!(segLen > 1e-9)) {
+                return Double.NaN;
+            }
+            double nx = -sy / segLen;
+            double ny = sx / segLen;
+            double cx = fieldCenter.getX() - turretPos.getX();
+            double cy = fieldCenter.getY() - turretPos.getY();
+            if (nx * cx + ny * cy < 0) {
+                nx = -nx;
+                ny = -ny;
+            }
+            fieldYaw = Math.atan2(ny, nx);
+        }
+        return Vector2D.normalizeAngle(fieldYaw - pose.heading.toDouble());
+    }
+
+    /**
      * 从 {@code from} 沿场地朝向 {@code fieldHeading} 射出，与直线 {@code x = lineX} 交点的 y 坐标。
      *
      * @return 交点 y；射线背向该直线或几乎平行（与 {@link #rangeAlongRayToX} 同判据）时返回 NaN

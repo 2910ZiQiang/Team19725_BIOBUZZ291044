@@ -41,13 +41,16 @@ public class PitchAngleTester extends LinearOpMode {
 
     private static final int LOOP_PERIOD_MS = 20;
 
-    private Turret turret;
+    private Turret turretBig;
+    private Turret turretSmall;
 
     @Override
     public void runOpMode() throws InterruptedException {
         telemetry = new MultipleTelemetry(telemetry, FtcDashboard.getInstance().getTelemetry());
-        turret = new Turret(hardwareMap, telemetry);
-        turret.stop();
+        turretBig = new Turret(hardwareMap, telemetry, Turret.Side.BIG);
+        turretSmall = new Turret(hardwareMap, telemetry, Turret.Side.SMALL);
+        turretBig.stop();
+        turretSmall.stop();
 
         boolean selectBig = true;
         double posBig = clampPos(Shooter.BIG_PARAMS, 0.5);
@@ -94,7 +97,8 @@ public class PitchAngleTester extends LinearOpMode {
                         Shooter.SMALL_PARAMS.pitchInterp.posForAlphaDeg(smallDeg));
             }
 
-            turret.update(0.0, posBig, posSmall, 0, 0, false, false);
+            turretBig.update(0.0, posBig, 0, false);
+            turretSmall.update(0.0, posSmall, 0, false);
 
             emit("Big", Shooter.BIG_PARAMS, targetAlphaBigDeg, posBig, selectBig);
             emit("Small", Shooter.SMALL_PARAMS, targetAlphaSmallDeg, posSmall, !selectBig);
@@ -103,7 +107,8 @@ public class PitchAngleTester extends LinearOpMode {
             sleep(LOOP_PERIOD_MS);
         }
 
-        turret.stop();
+        turretBig.stop();
+        turretSmall.stop();
     }
 
     /** 按当前标定表把目标仰角夹到机械行程可达范围；模型非法返回 NaN */

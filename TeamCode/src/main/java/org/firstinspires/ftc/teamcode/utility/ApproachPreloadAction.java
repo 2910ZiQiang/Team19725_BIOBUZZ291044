@@ -21,14 +21,17 @@ import org.firstinspires.ftc.teamcode.Controllers.Turret.Turret;
 public class ApproachPreloadAction implements Action {
 
     private final Action delegate;
-    private final Turret turret;
+    private final Turret turretBig;
+    private final Turret turretSmall;
     private final Pose2d targetPose;
     /** 一旦进入预载窗口就锁存，避免速度波动导致飞轮反复起停 */
     private boolean preloading = false;
 
-    public ApproachPreloadAction(Action delegate, Turret turret, Pose2d targetPose) {
+    public ApproachPreloadAction(Action delegate, Turret turretBig, Turret turretSmall,
+                                 Pose2d targetPose) {
         this.delegate = delegate;
-        this.turret = turret;
+        this.turretBig = turretBig;
+        this.turretSmall = turretSmall;
         this.targetPose = targetPose;
     }
 
@@ -38,7 +41,8 @@ public class ApproachPreloadAction implements Action {
             preloading = true;
         }
         if (preloading) {
-            FlywheelPreload.drive(turret);
+            FlywheelPreload.drive(turretBig);
+            FlywheelPreload.drive(turretSmall);
         }
         packet.put("Flywheel preload", preloading);
         packet.put("Flywheel preload remain(s)", FlywheelPreload.remainingSec(targetPose));

@@ -184,7 +184,7 @@ public class AutoRedViaHivePathOnly extends LinearOpMode {
                             toFirst = true;
                         }
                         int targetArea = toFirst ? GoToShootAreaAction.FIRST : GoToShootAreaAction.SECOND;
-                        actionRunner.add(new GoToShootAreaAction(teamColor, targetArea, currentGoal(), true, null));
+                        actionRunner.add(new GoToShootAreaAction(teamColor, targetArea, currentGoal(), true, null, null));
                         currentState = AutoState.AIM_SHOOT;
                         break;
 

@@ -126,7 +126,8 @@ public class AutoBlueChassisAimViaHivePathOnly extends LinearOpMode {
                         // 默认去最近发射区域，第二次循环且启用 secondCycleFirstArea 时改去第一发射区域
                         if (cyclesDone >= 1 && secondCycleFirstArea()) {
                             actionRunner.add(new GoToShootAreaAction(
-                                    teamColor, GoToShootAreaAction.FIRST, currentGoal()));
+                                    teamColor, GoToShootAreaAction.FIRST, currentGoal(), false,
+                                    null, null));
                         } else {
                             actionRunner.add(new GoToNearestShootAreaViaHiveAction(teamColor, currentGoal(), null));
                         }

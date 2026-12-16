@@ -55,7 +55,8 @@ public class ContinuousRouteAction implements Action {
     private final Sweeper sweeper;
 
     /** 炮台控制器（用于自动瞄准与发射） */
-    private final Turret turret;
+    private final Turret turretBig;
+    private final Turret turretSmall;
 
     /** 预瞄准的球门目标点 */
     private final Pose2d goal;
@@ -81,8 +82,9 @@ public class ContinuousRouteAction implements Action {
      * @param turret    炮台控制器
      * @param goal      预瞄准的单个球门目标点
      */
-    public ContinuousRouteAction(TeamColor teamColor, Sweeper sweeper, Turret turret, Pose2d goal) {
-        this(teamColor, sweeper, turret, goal, 0);
+    public ContinuousRouteAction(TeamColor teamColor, Sweeper sweeper, Turret turretBig,
+                                 Turret turretSmall, Pose2d goal) {
+        this(teamColor, sweeper, turretBig, turretSmall, goal, 0);
     }
 
     /**
@@ -91,20 +93,21 @@ public class ContinuousRouteAction implements Action {
      * @param goFirstShootArea true=本周期前往发射区域时改为第一发射区域（对应 targetShootAreaIndex=1）；
      *                         false=走原 otherShootArea 逻辑（对应 targetShootAreaIndex=0）
      */
-    public ContinuousRouteAction(TeamColor teamColor, Sweeper sweeper, Turret turret, Pose2d goal,
-                                 boolean goFirstShootArea) {
-        this(teamColor, sweeper, turret, goal, goFirstShootArea ? 1 : 0);
+    public ContinuousRouteAction(TeamColor teamColor, Sweeper sweeper, Turret turretBig,
+                                 Turret turretSmall, Pose2d goal, boolean goFirstShootArea) {
+        this(teamColor, sweeper, turretBig, turretSmall, goal, goFirstShootArea ? 1 : 0);
     }
 
     /**
      * @param targetShootAreaIndex 0=otherShootArea（按当前位姿自动选另一区域）；
      *                              1={@link GoToShootAreaAction#FIRST}；2={@link GoToShootAreaAction#SECOND}
      */
-    public ContinuousRouteAction(TeamColor teamColor, Sweeper sweeper, Turret turret, Pose2d goal,
-                                 int targetShootAreaIndex) {
+    public ContinuousRouteAction(TeamColor teamColor, Sweeper sweeper, Turret turretBig,
+                                 Turret turretSmall, Pose2d goal, int targetShootAreaIndex) {
         this.teamColor = teamColor;
         this.sweeper = sweeper;
-        this.turret = turret;
+        this.turretBig = turretBig;
+        this.turretSmall = turretSmall;
         this.goal = goal;
         this.targetShootAreaIndex = targetShootAreaIndex;
     }
@@ -163,11 +166,12 @@ public class ContinuousRouteAction implements Action {
 
         Action leg2 = new ApproachPreloadAction(buildLeg(drive, eatTarget,
                 HiveRoutePlanner.waypoints(teamColor, eatTarget, shootTarget, secondLegThroughHive)),
-                turret, shootTarget);
+                turretBig, turretSmall, shootTarget);
 
         Action route = new SequentialAction(leg1, eat, leg2);
         if (includeAim) {
-            route = new SequentialAction(route, new AutoAimAction(drive, turret, sweeper));
+            route = new SequentialAction(route,
+                    new AutoAimAction(drive, turretBig, turretSmall, sweeper));
         }
         return route;
     }

@@ -41,7 +41,8 @@ public class AutoBlueShootAndParkMirrorY extends LinearOpMode {
     private MecanumDrive drive;
     private Chassis chassis;
     private Sweeper sweeper;
-    private Turret turret;
+    private Turret turretBig;
+    private Turret turretSmall;
 
     /** 队伍颜色（蓝方） */
     private final TeamColor teamColor = TeamColor.BLUE;
@@ -66,7 +67,8 @@ public class AutoBlueShootAndParkMirrorY extends LinearOpMode {
         chassis = new Chassis(hardwareMap, teamColor, actionRunner, telemetry, startPose, false, true);
         drive = RobotPosition.getInstance().getDrive();
         sweeper = new Sweeper(hardwareMap, telemetry);
-        turret = new Turret(hardwareMap, telemetry);
+        turretBig = new Turret(hardwareMap, telemetry, Turret.Side.BIG);
+        turretSmall = new Turret(hardwareMap, telemetry, Turret.Side.SMALL);
 
         telemetry.addData("Status", "Initialized");
         telemetry.addData("Team", teamColor);
@@ -98,7 +100,8 @@ public class AutoBlueShootAndParkMirrorY extends LinearOpMode {
 
             // 剩 3s → 调度停靠
             if (!parkScheduled && remainingMs <= HypParams.PARK_TIME_THRESHOLD_MS) {
-                turret.stop();
+                turretBig.stop();
+                turretSmall.stop();
                 sweeper.setStop();
                 sweeper.update();
                 actionRunner.clear();
@@ -114,7 +117,8 @@ public class AutoBlueShootAndParkMirrorY extends LinearOpMode {
                     : AutoParams.firstConflictingZone(teamColor, guardPose, matchMs);
             if (conflict != null && !zoneEscapeActive) {
                 zoneEscapeActive = true;
-                turret.stop();
+                turretBig.stop();
+                turretSmall.stop();
                 sweeper.setStop();
                 sweeper.update();
                 actionRunner.clear();
@@ -127,7 +131,7 @@ public class AutoBlueShootAndParkMirrorY extends LinearOpMode {
                 switch (state) {
                     case IDLE:
                         if (doShoot && shotsFired < START_SHOTS && matchMs >= SHOOT_DELAY_MS) {
-                            actionRunner.add(AutoAimAction.opening(drive, turret, sweeper));
+                            actionRunner.add(AutoAimAction.opening(drive, turretBig, turretSmall, sweeper));
                             shotsFired = START_SHOTS;
                             state = State.SHOOTING;
                         }
@@ -139,7 +143,8 @@ public class AutoBlueShootAndParkMirrorY extends LinearOpMode {
 
                     case PARKING:
                         // 停靠阶段炮台回正：yaw 朝车头 (0 rad)、两炮最低收纳仰角、飞轮停、扳机关
-                        turret.updateStow();
+                        turretBig.updateStow();
+                        turretSmall.updateStow();
                         state = State.STOP;
                         break;
 
@@ -153,10 +158,11 @@ public class AutoBlueShootAndParkMirrorY extends LinearOpMode {
 
             // 停靠阶段炮台复位：停靠一旦调度，每帧都把炮台压回收纳姿态。
             // 只在 PARKING 状态里下发一帧是无效的——停靠行驶全程炮台会保持瞄准位姿，
-            // 而最后一帧的回正又会立刻被收尾的 turret.stop() / 循环退出吞掉
+            // 而最后一帧的回正又会立刻被收尾的 turretBig/turretSmall.stop() / 循环退出吞掉
             // （yaw 是位置闭环，功率一归零就停在原处，只有舵机俯仰会被保持）。
             if (parkScheduled) {
-                turret.updateStow();
+                turretBig.updateStow();
+                turretSmall.updateStow();
             }
 
             Pose2d pose = RobotPosition.getInstance().getPose2d();
@@ -167,7 +173,8 @@ public class AutoBlueShootAndParkMirrorY extends LinearOpMode {
             telemetry.addData("x", pose.position.x);
             telemetry.addData("y", pose.position.y);
             telemetry.addData("heading(deg)", Math.toDegrees(pose.heading.toDouble()));
-            turret.setTelemetry();
+            turretBig.setTelemetry();
+            turretSmall.setTelemetry();
             telemetry.update();
         }
 
@@ -175,7 +182,8 @@ public class AutoBlueShootAndParkMirrorY extends LinearOpMode {
 
         sweeper.setStop();
         sweeper.update();
-        turret.stop();
+        turretBig.stop();
+        turretSmall.stop();
         chassis.stop();
         chassis.update(0, 0, 0);
     }
