@@ -99,7 +99,7 @@ public class AutoRedViaHivePathOnly extends LinearOpMode {
         actionRunner = new ActionRunner();
 
         // 初始化底盘与定位：Chassis 内部完成 RobotPosition 初始化（含 Limelight + 自适应 EKF）
-        chassis = new Chassis(hardwareMap, teamColor, actionRunner, telemetry, startPose);
+        chassis = new Chassis(hardwareMap, teamColor, actionRunner, telemetry, startPose, false, true);
         drive = RobotPosition.getInstance().getDrive();
 
         telemetry.addData("Status", "Initialized (PathOnly)");
@@ -120,9 +120,6 @@ public class AutoRedViaHivePathOnly extends LinearOpMode {
         waitForStart();
 
         // 开局融合定位复位：MT1 视觉均值重设位姿（无有效观测则退回已知起点位姿）
-        RobotPosition.getInstance().resetWithVisionAtStart(startPose, 12);
-
-        // ===== 自动阶段开始：清空上一局遗留状态 =====
         RobotStateStore.clear();
         EatPointTracker.clear();
 
