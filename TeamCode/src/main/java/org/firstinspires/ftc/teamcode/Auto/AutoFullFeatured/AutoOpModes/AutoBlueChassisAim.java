@@ -82,7 +82,8 @@ public class AutoBlueChassisAim extends LinearOpMode {
     private MecanumDrive drive;
     private Chassis chassis;
     private Sweeper sweeper;
-    private Turret turret;
+    private Turret turretBig;
+    private Turret turretSmall;
 
     /** 队伍颜色（蓝方，Limelight pipeline 1） */
     private final TeamColor teamColor = TeamColor.BLUE;
@@ -124,7 +125,8 @@ public class AutoBlueChassisAim extends LinearOpMode {
         chassis = new Chassis(hardwareMap, teamColor, actionRunner, telemetry, startPose);
         drive = RobotPosition.getInstance().getDrive();
         sweeper = new Sweeper(hardwareMap, telemetry);
-        turret = new Turret(hardwareMap, telemetry);
+        turretBig = new Turret(hardwareMap, telemetry, Turret.Side.BIG);
+        turretSmall = new Turret(hardwareMap, telemetry, Turret.Side.SMALL);
 
         telemetry.addData("Status", "Initialized");
         telemetry.addData("Team", teamColor);
@@ -176,7 +178,8 @@ public class AutoBlueChassisAim extends LinearOpMode {
                     : AutoParams.firstConflictingZone(teamColor, pose, matchMs);
             if (conflict != null && !zoneEscapeActive) {
                 zoneEscapeActive = true;
-                turret.stop();
+                turretBig.stop();
+                turretSmall.stop();
                 sweeper.setStop();
                 sweeper.update();
                 actionRunner.clear();
@@ -190,7 +193,7 @@ public class AutoBlueChassisAim extends LinearOpMode {
                 switch (currentState) {
                     case START_SHOOT:
                         if (startShoot && shotsFired < START_SHOTS) {
-                            actionRunner.add(AutoTurretAimShootWithChassisAction.opening(drive, turret, sweeper));
+                            actionRunner.add(AutoTurretAimShootWithChassisAction.opening(drive, turretBig, turretSmall, sweeper));
                             shotsFired = START_SHOTS;
                         } else {
                             currentState = AutoState.TO_EAT_POINT;
@@ -226,13 +229,13 @@ public class AutoBlueChassisAim extends LinearOpMode {
                             toFirst = true;
                         }
                         int targetArea = toFirst ? GoToShootAreaAction.FIRST : GoToShootAreaAction.SECOND;
-                        actionRunner.add(new GoToShootAreaAction(teamColor, targetArea, currentGoal(), false, turret));
+                        actionRunner.add(new GoToShootAreaAction(teamColor, targetArea, currentGoal(), false, turretBig, turretSmall));
                         currentState = AutoState.AIM_SHOOT;
                         break;
 
                     case AIM_SHOOT:
                         sweeper.raiseShovelIfNotUp();  // 到达发射位置后升起铲子（已升起则不改变）
-                        actionRunner.add(new AutoTurretAimShootWithChassisAction(drive, turret));
+                        actionRunner.add(new AutoTurretAimShootWithChassisAction(drive, turretBig, turretSmall));
                         currentState = AutoState.CYCLE_END;
                         break;
 
@@ -248,7 +251,8 @@ public class AutoBlueChassisAim extends LinearOpMode {
                     case PARKING:
                         sweeper.raiseShovelIfNotUp();  // 两次循环结束后升起铲子（已升起则不改变）
                         // 停靠阶段炮台回正：yaw 朝车头 (0 rad)、两炮最低收纳仰角、飞轮停、扳机关
-                        turret.updateStow();
+                        turretBig.updateStow();
+                        turretSmall.updateStow();
                         currentState = AutoState.STOP;
                         break;
 
@@ -265,7 +269,8 @@ public class AutoBlueChassisAim extends LinearOpMode {
             // 而最后一帧的回正又会立刻被收尾的 turret.stop() / 循环退出吞掉
             // （yaw 是位置闭环，功率一归零就停在原处，只有舵机俯仰会被保持）。
             if (parkScheduled) {
-                turret.updateStow();
+                turretBig.updateStow();
+                turretSmall.updateStow();
             }
 
             telemetry.addData("State", currentState);
@@ -279,7 +284,8 @@ public class AutoBlueChassisAim extends LinearOpMode {
             telemetry.addData("x", pose.position.x);
             telemetry.addData("y", pose.position.y);
             telemetry.addData("heading(deg)", Math.toDegrees(pose.heading.toDouble()));
-            turret.setTelemetry();
+            turretBig.setTelemetry();
+            turretSmall.setTelemetry();
             telemetry.update();
         }
 
@@ -289,7 +295,8 @@ public class AutoBlueChassisAim extends LinearOpMode {
         // 确保底盘、集球器与炮台停稳
         sweeper.setStop();
         sweeper.update();
-        turret.stop();
+        turretBig.stop();
+        turretSmall.stop();
         chassis.stop();
         chassis.update(0, 0, 0);
     }
@@ -307,7 +314,8 @@ public class AutoBlueChassisAim extends LinearOpMode {
 
     /** 清空动作队列并投递自适应停靠（只执行一次）。 */
     private void startParking(ElapsedTime matchTime) {
-        turret.stop();
+        turretBig.stop();
+        turretSmall.stop();
         sweeper.setStop();
         sweeper.update();
         actionRunner.clear();

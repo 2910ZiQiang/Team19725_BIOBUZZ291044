@@ -60,7 +60,7 @@
 
 | Action | 在 AutoRoutine 中的用途 |
 |--------|------------------------|
-| `AutoAimAction(MecanumDrive, Turret)` | 底盘不动、炮台自动瞄准并扣扳机（一发）；用于开局连发与每轮发射 |
+| `AutoAimAction(MecanumDrive, Turret turretBig, Turret turretSmall)` | 底盘不动、炮台自动瞄准并扣扳机（一发；大球仅预载、小球发射）；用于开局连发与每轮发射 |
 | `EatAction(Sweeper)` | 底盘原地不动，集球器吃球（默认 2.5 s）后停转 |
 | `GoToStopPose(MecanumDrive, Pose2d)` | 前往固定停靠位姿并停车；T-3s 或路线跑完时使用 |
 | `HiveRouteAction.shovelLeadMs` / `shovelDue(Pose2d)` | `RoutineMoveAction` 的提前放铲判据（静态成员，Dashboard 可调） |

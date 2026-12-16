@@ -66,7 +66,7 @@ public final class FlywheelPreload {
     /** 驱动一帧预载：扳机关、飞轮按预载转速、平转与俯仰按解算值。 */
     public static void drive(Turret turret) {
         if (turret != null) {
-            turret.update(false, true, false, false);
+            turret.update(false, true, false);
         }
     }
 }

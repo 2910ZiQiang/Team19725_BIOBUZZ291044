@@ -49,7 +49,8 @@ public class GoToShootAreaAction implements Action {
     private final Action trajectoryAction;
     private final Pose2d targetPose;
     private final int areaIndex;
-    private final Turret turret;      // 非空：到达前 leadSec 秒开始飞轮预载
+    private final Turret turretBig;      // 非空：到达前 leadSec 秒开始飞轮预载
+    private final Turret turretSmall;
     private boolean preloading = false;
 
     /**
@@ -69,16 +70,18 @@ public class GoToShootAreaAction implements Action {
      *                    还是沿矩形外侧（{@code false}）。非改道时不影响主路径。
      */
     public GoToShootAreaAction(TeamColor teamColor, int areaIndex, Pose2d goal, boolean throughHive) {
-        this(teamColor, areaIndex, goal, throughHive, null);
+        this(teamColor, areaIndex, goal, throughHive, null, null);
     }
 
     /**
-     * @param turret 炮台；非空时本 Action 在预计到达前 {@link FlywheelPreload#leadSec} 秒
-     *               开始飞轮预载（扳机关闭），抵达即可快速发射
+     * @param turretBig   大炮台；非空时本 Action 在预计到达前 {@link FlywheelPreload#leadSec} 秒
+     *                    开始飞轮预载（扳机关闭）
+     * @param turretSmall 小炮台；同上
      */
     public GoToShootAreaAction(TeamColor teamColor, int areaIndex, Pose2d goal, boolean throughHive,
-                               Turret turret) {
-        this.turret = turret;
+                               Turret turretBig, Turret turretSmall) {
+        this.turretBig = turretBig;
+        this.turretSmall = turretSmall;
         if (areaIndex != FIRST && areaIndex != SECOND) {
             throw new IllegalArgumentException("areaIndex must be FIRST(1) or SECOND(2)");
         }
@@ -122,7 +125,8 @@ public class GoToShootAreaAction implements Action {
             preloading = true;
         }
         if (preloading) {
-            FlywheelPreload.drive(turret);
+            FlywheelPreload.drive(turretBig);
+            FlywheelPreload.drive(turretSmall);
         }
         packet.put("Flywheel preload", preloading);
         packet.put("GoToShootArea", "Driving to shooting area #" + areaIndex);

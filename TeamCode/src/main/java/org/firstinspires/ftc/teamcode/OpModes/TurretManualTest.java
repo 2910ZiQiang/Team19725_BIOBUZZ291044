@@ -41,8 +41,8 @@ import org.firstinspires.ftc.teamcode.Processors.Sensors.BreakBeamSensor;
  * 阈值 / 遮挡判定 / alpha；threshold、alpha、resetFilter 在 Dashboard 可调。
  * 注意光电门"未遮挡 = 高电压、遮挡 = 低电压"，滤波电压<b>低于</b>阈值判定为遮挡。
  *
- * <p>遥测中的 {@code Fire ready big/small} 为 {@link Turret#update} 的返回值，
- * 即对应发射器当前是否具备发射条件（飞轮转速 + 俯仰 + 平转均到位）。
+ * <p>遥测中的 {@code Fire ready big/small} 为对应侧 {@link Turret#update(double, double, int, boolean)}
+ * 的返回值，即该侧当前是否具备发射条件（飞轮转速 + 俯仰 + 平转均到位）。
  */
 @Config
 @TeleOp(name = "TurretManualTest", group = "Tests")
@@ -73,7 +73,8 @@ public class TurretManualTest extends LinearOpMode {
     /** 置 true 时重置一次滤波器状态（仅上升沿生效） */
     public static boolean resetFilter = false;
 
-    private Turret turret;
+    private Turret turretBig;
+    private Turret turretSmall;
 
     /** intake 电机：由二操 RT 直通功率控制 */
     private DcMotorEx intakeMotor;
@@ -93,8 +94,10 @@ public class TurretManualTest extends LinearOpMode {
     public void runOpMode() {
         telemetry = new MultipleTelemetry(telemetry, FtcDashboard.getInstance().getTelemetry());
 
-        turret = new Turret(hardwareMap, telemetry);
-        turret.stop();
+        turretBig = new Turret(hardwareMap, telemetry, Turret.Side.BIG);
+        turretSmall = new Turret(hardwareMap, telemetry, Turret.Side.SMALL);
+        turretBig.stop();
+        turretSmall.stop();
 
         // ---- intake 电机：功率直通（不做闭环，参照 IntakeTest 的 POWER 模式） ----
         intakeMotor = hardwareMap.get(DcMotorEx.class, intakeMotorName);
@@ -134,22 +137,23 @@ public class TurretManualTest extends LinearOpMode {
             intakeMotor.setPower(-gamepad2.right_trigger);
 
             // ---- 下发炮台目标 ----
-            Turret.FireReady ready = turret.update(targetYaw, pitchBig, pitchSmall,
-                    targetSpeedBig, targetSpeedSmall, triggerBig, triggerSmall);
+            boolean readyBig = turretBig.update(targetYaw, pitchBig, targetSpeedBig, triggerBig);
+            boolean readySmall = turretSmall.update(targetYaw, pitchSmall, targetSpeedSmall, triggerSmall);
 
             // ---- 光电门采样 + 滤波 + 遮挡判定 ----
             updateBeam();
 
             // ---- 遥测 ----
-            turret.setTelemetry();
+            turretBig.setTelemetry();
+            turretSmall.setTelemetry();
             telemetry.addLine("--- manual targets ---");
             telemetry.addData("Target yaw (deg)", "%.1f", Math.toDegrees(targetYaw));
             telemetry.addData("Target speed big (tick/s)", targetSpeedBig);
             telemetry.addData("Target speed small (tick/s)", targetSpeedSmall);
             telemetry.addData("Target pitch big", "%.3f", targetPitchBig);
             telemetry.addData("Target pitch small", "%.3f", targetPitchSmall);
-            telemetry.addData("Fire ready big", ready.big);
-            telemetry.addData("Fire ready small", ready.small);
+            telemetry.addData("Fire ready big", readyBig);
+            telemetry.addData("Fire ready small", readySmall);
             telemetry.addData("speedStep", speedStep);
             telemetry.addData("Intake power (RT)", "%.3f", intakeMotor.getPower());
             telemetry.addData("Intake velocity (tick/s)", "%.0f", intakeMotor.getVelocity());
@@ -165,7 +169,8 @@ public class TurretManualTest extends LinearOpMode {
         }
 
         intakeMotor.setPower(0);
-        turret.stop();
+        turretBig.stop();
+        turretSmall.stop();
     }
 
     // ==================== 光电辅助 ====================

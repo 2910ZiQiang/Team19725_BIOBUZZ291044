@@ -1,30 +1,27 @@
 完成Turret包负责控制炮台，要求如下：
-炮台的结构：由一个大球发射器和一个小球发射器，和共同的平转机构组成，每个发射器含一个飞轮、一个由舵机控制的仰角机构（代码中的 `pitchServo`，文档里称"俯仰"）和一个由舵机控制的扳机，两发射器的朝向始终平行，由一个电机控制。
+炮台的结构：由一个大球炮台和一个小球炮台组成，两个炮台各自有独立的平转机构（舵机 + 绝对模拟编码器）；每个炮台含一个飞轮、一个由舵机控制的仰角机构（代码中的 `pitchServo`，文档里称"俯仰"）和一个由舵机控制的扳机。
 各文件功能：
-- Turret.java：负责炮台整体控制，提供一个update函数，每帧调用设置状态，参数如下：
-  - yaw: 目标平转角度
-  - pitchBig: 大球俯仰机构目标舵机位置（不一定是真实发射角度）
-  - pitchSmall: 小球俯仰机构目标舵机位置（不一定是真实发射角度）
-  - speedBig: 大球目标发射器速度
-  - speedSmall: 小球目标发射器速度
-  - triggerBig: 大球扳机是否释放
-  - triggerSmall: 小球扳机是否释放
-  返回两个bool变量，表示是否能够发射大球和小球
+- Turret.java：单侧炮台控制器（`Turret.Side.BIG` / `Side.SMALL`），调用方持有 `turretBig` / `turretSmall` 两个实例；每帧调用 update 设置状态，直驱重载参数如下：
+  - yaw: 本侧目标平转角度
+  - pitch: 本侧俯仰机构目标舵机位置（不一定是真实发射角度）
+  - speed: 本侧目标发射器速度
+  - trigger: 本侧扳机是否释放
+  返回本侧是否能够发射（就绪 + 射程有效）
   超参数：
   - RelPosBig: 大球发射器中心在地面投影在相对坐标系的坐标，单位inch
   - RelPosSmall: 小球发射器中心在地面投影在相对坐标系的坐标，单位inch
   - fireHoldTime: 自动发射时扳机的最短连续释放时间（秒），吸收就绪状态的逐帧抖动；取消发射、平转超限、强制释放松手时立即关闭
-  另提供两个重载（三个 update 语义不同，不要混用）：
-  - `update(allowFire, preload, forceReleaseBig, forceReleaseSmall)`：自动瞄准，位姿与球门由 `RobotPosition` 提供（球门来自 `getGoalPose()`，优先级：本帧 MT1 非 MIDDLE 观测 > TeleOp GP2.LT/RT 手动设置 > 上一帧保持），行为见 AutoAimPrompt.md
-  - `updateManual(yawRate, pitchBig, pitchSmall, speedBig, speedSmall, triggerBig, triggerSmall)`：手动瞄准，输入是**平转角速度**（弧度/秒，逆时针为正），由 `Turret` 积分成被维持的角度，再按 RELATIVE / ABSOLUTE / GOAL 三种模式映射成车体相对 yaw
-- YawController.java：负责平转机构的控制，提供一个update函数，每帧调用设置目标平转角度，钳制到预设范围内，计算电机目标位置，使用PIDSVA控制电机达到目标位置
+  另提供重载（语义不同，不要混用）：
+  - `update(allowFire, preload, forceRelease)`：自动瞄准，位姿与球门由 `RobotPosition` 提供（球门来自 `getGoalPose()`，优先级：本帧 MT1 非 MIDDLE 观测 > TeleOp GP2.LT/RT 手动设置 > 上一帧保持）；每个炮台独立指向“本炮台位置 → 球门两端点”的两条方向角的平分线（两端点方向约 180° 退化时取垂直于球门线段、指向场地中心 `(0,0)` 所在半侧的方向），行为见 AutoAimPrompt.md
+  - `updateManual(yawRate, pitch, speed, trigger)`：手动瞄准，输入是**平转角速度**（弧度/秒，逆时针为正），由 `Turret` 积分成被维持的角度，再按 RELATIVE / ABSOLUTE / GOAL 三种模式映射成车体相对 yaw
+- YawController.java：单侧平转控制（`yawBig + encoderBig` / `yawSmall + encoderSmall`），提供 update 函数，每帧调用设置目标平转角度，钳制到预设范围内，换算为舵机位置直接下发（`servo.setPosition`），用绝对模拟编码器（`AnalogEncoder`）读数换算实测 yaw 并做连续帧到位判定
     超参数：
   - yawRange: 平转机构最大角度绝对值，单位为弧度
-  - tickPerRad: 每个弧度对应的电机tick变化量（tick→yaw 的映射，含符号），只描述读数换算，不能替代方向开关
-  - motorReversed: yaw 电机方向开关，置 true 时保证"正功率 → tick 增加"；这是位置环稳定的前提（闭环特征值为 d(tick)/d(power) 的符号，与 tickPerRad 无关）
-  - onTargetTolerance / onTargetRateTolerance / onTargetFrames: 到位判据（位置容差、角速度容差、连续满足帧数），用于判断是否允许发射
-  - yawSeamHysteresis: 折返抑制窗口（弧度），±π 两种表示的最短角差不超过该值时保持旧目标，避免正后方附近整圈反转；保持期间的真实偏差参与到位判据（不超过 onTargetTolerance 才允许发射）
-  - yaw电机的PIDSVA参数
+  - bigServoZeroPos / smallServoZeroPos、bigServoRadPerPos / smallServoRadPerPos、big/smallServoMinPos / MaxPos: 舵机零位、每位置弧度、安全限位
+  - bigEncoderZeroRad / smallEncoderZeroRad、bigEncoderRadPerYaw / smallEncoderRadPerYaw、bigEncoderDir / smallEncoderDir: 编码器零位、传动比、方向
+  - bigEncVoltMin/Max、smallEncVoltMin/Max、encoderAlpha: 编码器电压标定与 EMA 系数
+  - targetDeadbandRad: 目标死区，抑制舵机逐帧微抖
+  - onTargetToleranceRad / onTargetFrames: 到位判据（位置容差、连续满足帧数），用于判断是否允许发射
 - Shooter.java：负责单个发射器的控制，提供一个 update 函数，每帧调用设置目标速度、舵机位置和扳机状态，钳制到可用范围后，**飞轮用 `utility/Shooter/FlywheelCalculator`（第 4 代控制律，已不再使用 PIDSVA）**做速度闭环，俯仰与扳机舵机直接下发位置。
     功能：
   - `update(speed, pitch, release)`：下发目标并返回 `isReady()`（飞轮稳态 + 俯仰动作时间）

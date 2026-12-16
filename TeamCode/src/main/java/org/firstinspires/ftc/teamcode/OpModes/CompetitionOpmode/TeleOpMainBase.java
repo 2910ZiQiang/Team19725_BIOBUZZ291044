@@ -80,9 +80,23 @@ public abstract class TeleOpMainBase extends LinearOpMode {
 
     // ==================== 部件 ====================
 
+    /** 自动瞄准模式：决定哪一侧允许发射（平转由每个炮台各自独立按平分线瞄准） */
+    public enum AimMode {
+        /** 只允许大球发射（小球只预载） */
+        BIG,
+        /** 只允许小球发射（大球只预载） */
+        SMALL,
+        /** 两侧均可发射（默认） */
+        BOTH
+    }
+
+    /** 操作手选择的瞄准模式（每局重置为 BOTH） */
+    private AimMode aimMode = AimMode.BOTH;
+
     protected Chassis chassis;
     private Sweeper sweeper;
-    protected Turret turret;
+    protected Turret turretBig;
+    protected Turret turretSmall;
     private ActionRunner actionRunner;
 
     private final TeamColor teamColor;
@@ -197,8 +211,10 @@ public abstract class TeleOpMainBase extends LinearOpMode {
         actionRunner = new ActionRunner();
         chassis = new Chassis(hardwareMap, teamColor, actionRunner, telemetry, initPose, true);
         sweeper = new Sweeper(hardwareMap, telemetry);
-        turret = new Turret(hardwareMap, telemetry);
-        turret.stop();
+        turretBig = new Turret(hardwareMap, telemetry, Turret.Side.BIG);
+        turretSmall = new Turret(hardwareMap, telemetry, Turret.Side.SMALL);
+        turretBig.stop();
+        turretSmall.stop();
 
         telemetry.setMsTransmissionInterval(20);
         telemetry.addData("Team Color", teamColor == TeamColor.BLUE ? "BLUE" : "RED");
@@ -317,21 +333,21 @@ public abstract class TeleOpMainBase extends LinearOpMode {
                 fireArmed = false;
                 if (!autoAim) {
                     // 进入手动时把仰角目标对齐当前已下发值，首帧不产生舵机跳变
-                    targetPitchBig = turret.shooterBig.getTargetPitch();
-                    targetPitchSmall = turret.shooterSmall.getTargetPitch();
+                    targetPitchBig = turretBig.getShooter().getTargetPitch();
+                    targetPitchSmall = turretSmall.getShooter().getTargetPitch();
                     lastPitchTime = 0;
                 }
             }
-            // 自动瞄准时 GP2 十字键直接选择瞄准模式：左 → 小球，右 → 大球，上 → 共同（BOTH）
+            // 自动瞄准时 GP2 十字键直接选择允许发射侧：左 → 小球，右 → 大球，上 → 共同（BOTH）
             if (autoAim) {
                 if (gamepad2.dpad_left && !prevDpadLeft) {
-                    turret.setAimMode(Turret.AimMode.SMALL);
+                    setAimMode(AimMode.SMALL);
                 }
                 if (gamepad2.dpad_right && !prevDpadRight) {
-                    turret.setAimMode(Turret.AimMode.BIG);
+                    setAimMode(AimMode.BIG);
                 }
                 if (gamepad2.dpad_up && !prevDpadUp) {
-                    turret.setAimMode(Turret.AimMode.BOTH);
+                    setAimMode(AimMode.BOTH);
                 }
             }
             // 边沿基准每帧刷新：手动瞄准期间方向键用于转速步进，不能让按住状态跨模式触发切换
@@ -348,7 +364,8 @@ public abstract class TeleOpMainBase extends LinearOpMode {
                 preloadEnabled = !preloadEnabled;
             }
             if (gamepad2.xWasReleased()) {
-                turret.cycleManualYawMode();
+                turretBig.cycleManualYawMode();
+                turretSmall.cycleManualYawMode();
             }
 
             // 手动瞄准按住 Y：持续复制自动瞄准的发射参数（平转/俯仰/转速），松开后保持，
@@ -356,17 +373,26 @@ public abstract class TeleOpMainBase extends LinearOpMode {
             boolean assistHeld = !autoAim && gamepad2.y;
 
             // 扳机键：自动瞄准用 RB 强制释放；手动瞄准用 A（已武装）同时释放两个扳机
-            Turret.FireReady ready;
+            boolean readyBig;
+            boolean readySmall;
             if (assistHeld) {
-                ready = turret.updateAutoAssist();
+                readyBig = turretBig.updateAutoAssist();
+                readySmall = turretSmall.updateAutoAssist();
                 syncManualTargetsFromTurret();
             } else if (autoAim) {
                 // 自动瞄准：A 按住即允许发射（同时刹车，见 P1 底盘段）；
-                // RB 强制释放两个发射器（无视就绪与平转，也不受武装限制）
+                // RB 强制释放（无视就绪与平转，也不受武装限制）；AimMode 决定哪一侧允许发射
                 boolean forceRelease = gamepad2.right_bumper;
-                ready = turret.update(fireKey, preloadEnabled, forceRelease, forceRelease);
+                boolean allowedBig = aimMode != AimMode.SMALL;
+                boolean allowedSmall = aimMode != AimMode.BIG;
+                readyBig = turretBig.update(fireKey && allowedBig, preloadEnabled,
+                        forceRelease && allowedBig);
+                readySmall = turretSmall.update(fireKey && allowedSmall, preloadEnabled,
+                        forceRelease && allowedSmall);
             } else {
-                ready = updateManualTurret(fireKey);
+                boolean[] ready = updateManualTurret(fireKey);
+                readyBig = ready[0];
+                readySmall = ready[1];
             }
 
             // ======== 送球联动：扳机释放 → 强制供球，发射期间忽略一操 ========
@@ -375,7 +401,7 @@ public abstract class TeleOpMainBase extends LinearOpMode {
             // 手动瞄准的扳机就是已武装的 fireKey 本身。
             // 供球优先级最高；发射停止后恢复一操控制（RB 吐出 > LB 吃球 > 停转）。
             boolean firing = autoAim
-                    ? (turret.isBigFiring() || turret.isSmallFiring())
+                    ? (turretBig.isFiring() || turretSmall.isFiring())
                     : (!assistHeld && fireKey);
             if (firing) {
                 sweeper.setGiveBall();
@@ -408,15 +434,14 @@ public abstract class TeleOpMainBase extends LinearOpMode {
             telemetry.addData("Aim mode", autoAim ? "AUTO" : "MANUAL");
             if (autoAim) {
                 telemetry.addData("Preload", preloadEnabled ? "ON" : "OFF");
-                telemetry.addData("Auto aim mode", turret.getAimMode());
-                telemetry.addData("Auto aim mode effective", turret.getEffectiveAimMode());
+                telemetry.addData("Auto aim mode", aimMode);
             }
             // 车头与炮台共用的球门（单一来源，便于操作手确认"打的是哪一个门"）
             Pose2d sharedGoal = RobotPosition.getInstance().getGoalPose();
             telemetry.addData("Aim goal side", RobotPosition.getInstance().isGoalDown()
                     ? "AUDIENCE_DOWN" : "AUDIENCE_UP");
-            telemetry.addData("Fire ready big", ready.big);
-            telemetry.addData("Fire ready small", ready.small);
+            telemetry.addData("Fire ready big", readyBig);
+            telemetry.addData("Fire ready small", readySmall);
 
             //chassis.telemetry();
             //sweeper.setTelemetry();
@@ -424,7 +449,7 @@ public abstract class TeleOpMainBase extends LinearOpMode {
             if (!autoAim) {
                 telemetry.addLine("--- manual targets ---");
                 telemetry.addData("Manual assist (Y)", assistHeld ? "COPY AUTO" : "idle");
-                telemetry.addData("Manual yaw mode", turret.getManualYawMode());
+                telemetry.addData("Manual yaw mode", turretBig.getManualYawMode());
                 telemetry.addData("Target speed big (tick/s)", targetSpeedBig);
                 telemetry.addData("Target speed small (tick/s)", targetSpeedSmall);
                 telemetry.addData("Target pitch big / small", "%.3f / %.3f", targetPitchBig, targetPitchSmall);
@@ -437,7 +462,8 @@ public abstract class TeleOpMainBase extends LinearOpMode {
             telemetry.addData("Pose Theta", "%.2f deg", Math.toDegrees(RobotPosition.getInstance().getTheta()));
             telemetry.addData("Reset vision samples", resetSamples.size());
             telemetry.addData("Fire armed (A re-press)", fireArmed);
-            turret.setTelemetry();
+            turretBig.setTelemetry();
+            turretSmall.setTelemetry();
 
             telemetry.update();
 
@@ -452,7 +478,14 @@ public abstract class TeleOpMainBase extends LinearOpMode {
         chassis.update(0, 0, 0);
         sweeper.setStop();
         sweeper.update();
-        turret.stop();
+        turretBig.stop();
+        turretSmall.stop();
+    }
+
+    private void setAimMode(AimMode mode) {
+        if (mode != null) {
+            aimMode = mode;
+        }
     }
 
     /**
@@ -481,9 +514,9 @@ public abstract class TeleOpMainBase extends LinearOpMode {
      * 手动瞄准：与 {@code TurretManualTest} 相同的控制方式，直接给定 yaw / 仰角 / 转速 / 扳机。
      *
      * @param fireKey 扳机键（同时释放大球与小球）
-     * @return 本帧两个发射器是否具备发射条件
+     * @return {大球是否具备发射条件, 小球是否具备发射条件}
      */
-    private Turret.FireReady updateManualTurret(boolean fireKey) {
+    private boolean[] updateManualTurret(boolean fireKey) {
         // ---- 仰角：摇杆速率积分、松手保持（与平转/转速同一手感）----
         // 旧实现把摇杆位置直接映射成舵机位置：回中 = 0.5，既停不住也调不细，
         // 且松手瞬间会从中点弹回。改为"推着走"后，摇杆回中即停在当前角度。
@@ -510,8 +543,9 @@ public abstract class TeleOpMainBase extends LinearOpMode {
         targetSpeedSmall = clamp(targetSpeedSmall + h * speedStep, 0, Shooter.SMALL_PARAMS.flywheel.speedMax);
 
         // ---- 扳机：按住释放（A 同时释放大球与小球，需已武装）----
-        return turret.updateManual(yawRate, pitchBig, pitchSmall,
-                targetSpeedBig, targetSpeedSmall, fireKey, fireKey);
+        boolean readyBig = turretBig.updateManual(yawRate, pitchBig, targetSpeedBig, fireKey);
+        boolean readySmall = turretSmall.updateManual(yawRate, pitchSmall, targetSpeedSmall, fireKey);
+        return new boolean[]{readyBig, readySmall};
     }
 
     /**
@@ -523,13 +557,14 @@ public abstract class TeleOpMainBase extends LinearOpMode {
      * 解算无效（无定位 / 平转超限）时保留原手动目标，避免被安全分支的姿态覆盖。
      */
     private void syncManualTargetsFromTurret() {
-        if (!turret.isAutoAimReady()) {
-            return;
+        if (turretBig.isAutoAimReady()) {
+            targetPitchBig = turretBig.getShooter().getTargetPitch();
+            targetSpeedBig = turretBig.getShooter().getTargetSpeed();
         }
-        targetPitchBig = turret.shooterBig.getTargetPitch();
-        targetPitchSmall = turret.shooterSmall.getTargetPitch();
-        targetSpeedBig = turret.shooterBig.getTargetSpeed();
-        targetSpeedSmall = turret.shooterSmall.getTargetSpeed();
+        if (turretSmall.isAutoAimReady()) {
+            targetPitchSmall = turretSmall.getShooter().getTargetPitch();
+            targetSpeedSmall = turretSmall.getShooter().getTargetSpeed();
+        }
     }
 
     /**

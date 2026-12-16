@@ -56,7 +56,8 @@ public class AutoRedTakeGroundballMirrorY extends LinearOpMode {
     private MecanumDrive drive;
     private Chassis chassis;
     private Sweeper sweeper;
-    private Turret turret;
+    private Turret turretBig;
+    private Turret turretSmall;
 
     /** 队伍颜色（红方） */
     private final TeamColor teamColor = TeamColor.RED;
@@ -86,7 +87,8 @@ public class AutoRedTakeGroundballMirrorY extends LinearOpMode {
         chassis = new Chassis(hardwareMap, teamColor, actionRunner, telemetry, startPose);
         drive = RobotPosition.getInstance().getDrive();
         sweeper = new Sweeper(hardwareMap, telemetry);
-        turret = new Turret(hardwareMap, telemetry);
+        turretBig = new Turret(hardwareMap, telemetry, Turret.Side.BIG);
+        turretSmall = new Turret(hardwareMap, telemetry, Turret.Side.SMALL);
 
         telemetry.addData("Status", "Initialized");
         telemetry.addData("Team", teamColor);
@@ -129,7 +131,8 @@ public class AutoRedTakeGroundballMirrorY extends LinearOpMode {
                     : AutoParams.firstConflictingZone(teamColor, guardPose, matchMs);
             if (conflict != null && !zoneEscapeActive) {
                 zoneEscapeActive = true;
-                turret.stop();
+                turretBig.stop();
+                turretSmall.stop();
                 sweeper.setStop();
                 sweeper.update();
                 actionRunner.clear();
@@ -142,7 +145,7 @@ public class AutoRedTakeGroundballMirrorY extends LinearOpMode {
                 switch (currentState) {
                     case START_SHOOT:
                         if (startShoot && shotsFired < START_SHOTS) {
-                            actionRunner.add(AutoAimAction.opening(drive, turret, sweeper));
+                            actionRunner.add(AutoAimAction.opening(drive, turretBig, turretSmall, sweeper));
                             shotsFired = START_SHOTS;
                         } else {
                             currentState = RoutineState.TO_EAT;
@@ -163,7 +166,7 @@ public class AutoRedTakeGroundballMirrorY extends LinearOpMode {
 
                     case AIM:
                         sweeper.raiseShovelIfNotUp();
-                        actionRunner.add(new AutoAimAction(drive, turret, sweeper));
+                        actionRunner.add(new AutoAimAction(drive, turretBig, turretSmall, sweeper));
                         if (round == 1) {
                             round = 2;
                             currentState = RoutineState.TO_EAT;
@@ -189,7 +192,7 @@ public class AutoRedTakeGroundballMirrorY extends LinearOpMode {
                         Pose2d shootPose = toFirst
                                 ? fixedShootPose(HypParams.ShootFirstAreaRed)
                                 : fixedShootPose(HypParams.ShootSecondAreaRed);
-                        actionRunner.add(new ApproachPreloadAction(new RoutineMoveAction(teamColor, shootPose, null), turret, shootPose));
+                        actionRunner.add(new ApproachPreloadAction(new RoutineMoveAction(teamColor, shootPose, null), turretBig, turretSmall, shootPose));
                         currentState = RoutineState.AIM;
                         break;
 
@@ -213,7 +216,8 @@ public class AutoRedTakeGroundballMirrorY extends LinearOpMode {
                     case PARKING:
                         sweeper.raiseShovelIfNotUp();
                         // 停靠阶段炮台回正：yaw 朝车头 (0 rad)、两炮最低收纳仰角、飞轮停、扳机关
-                        turret.updateStow();
+                        turretBig.updateStow();
+                        turretSmall.updateStow();
                         if (!parkScheduled) {
                             startParking();
                         } else {
@@ -231,10 +235,11 @@ public class AutoRedTakeGroundballMirrorY extends LinearOpMode {
 
             // 停靠阶段炮台复位：停靠一旦调度，每帧都把炮台压回收纳姿态。
             // 只在 PARKING 状态里下发一帧是无效的——停靠行驶全程炮台会保持瞄准位姿，
-            // 而最后一帧的回正又会立刻被收尾的 turret.stop() / 循环退出吞掉
+            // 而最后一帧的回正又会立刻被收尾的 turretBig/turretSmall.stop() / 循环退出吞掉
             // （yaw 是位置闭环，功率一归零就停在原处，只有舵机俯仰会被保持）。
             if (parkScheduled) {
-                turret.updateStow();
+                turretBig.updateStow();
+                turretSmall.updateStow();
             }
 
             Pose2d pose = RobotPosition.getInstance().getPose2d();
@@ -245,7 +250,8 @@ public class AutoRedTakeGroundballMirrorY extends LinearOpMode {
             telemetry.addData("x", pose.position.x);
             telemetry.addData("y", pose.position.y);
             telemetry.addData("heading(deg)", Math.toDegrees(pose.heading.toDouble()));
-            turret.setTelemetry();
+            turretBig.setTelemetry();
+            turretSmall.setTelemetry();
             telemetry.update();
         }
 
@@ -253,7 +259,8 @@ public class AutoRedTakeGroundballMirrorY extends LinearOpMode {
 
         sweeper.setStop();
         sweeper.update();
-        turret.stop();
+        turretBig.stop();
+        turretSmall.stop();
         chassis.stop();
         chassis.update(0, 0, 0);
     }
@@ -292,7 +299,8 @@ public class AutoRedTakeGroundballMirrorY extends LinearOpMode {
     }
 
     private void startParking() {
-        turret.stop();
+        turretBig.stop();
+        turretSmall.stop();
         sweeper.setStop();
         sweeper.update();
         actionRunner.clear();
