@@ -99,7 +99,7 @@ public class AutoRedPathOnly extends LinearOpMode {
 
         actionRunner = new ActionRunner();
 
-        chassis = new Chassis(hardwareMap, teamColor, actionRunner, telemetry, startPose);
+        chassis = new Chassis(hardwareMap, teamColor, actionRunner, telemetry, startPose, false, true);
         drive = RobotPosition.getInstance().getDrive();
 
         telemetry.addData("Status", "Initialized (PathOnly)");
@@ -118,9 +118,6 @@ public class AutoRedPathOnly extends LinearOpMode {
             telemetry.update();
         }
         waitForStart();
-
-        RobotPosition.getInstance().resetWithVisionAtStart(startPose, 12);
-
         RobotStateStore.clear();
         EatPointTracker.clear();
 

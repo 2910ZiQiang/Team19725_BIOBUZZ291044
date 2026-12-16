@@ -66,7 +66,7 @@ public class AutoBlueShootAndPark extends LinearOpMode {
         telemetry = new MultipleTelemetry(telemetry, FtcDashboard.getInstance().getTelemetry());
 
         actionRunner = new ActionRunner();
-        chassis = new Chassis(hardwareMap, teamColor, actionRunner, telemetry, startPose);
+        chassis = new Chassis(hardwareMap, teamColor, actionRunner, telemetry, startPose, false, true);
         drive = RobotPosition.getInstance().getDrive();
         sweeper = new Sweeper(hardwareMap, telemetry);
         turret = new Turret(hardwareMap, telemetry);
@@ -88,7 +88,6 @@ public class AutoBlueShootAndPark extends LinearOpMode {
 
         // 开局融合定位复位：MT1 视觉均值重设位姿（无有效观测则退回已知起点位姿），
         // 之后的开局自动发射才会在正确位姿上瞄准、计算仰角与射速。
-        RobotPosition.getInstance().resetWithVisionAtStart(startPose, 12);
         final boolean doShoot = AutoStartOptions.startShoot();
 
         RobotStateStore.clear();

@@ -64,7 +64,7 @@ public class AutoRedTakeGroundballPathOnly extends LinearOpMode {
         telemetry = new MultipleTelemetry(telemetry, FtcDashboard.getInstance().getTelemetry());
 
         actionRunner = new ActionRunner();
-        chassis = new Chassis(hardwareMap, teamColor, actionRunner, telemetry, startPose);
+        chassis = new Chassis(hardwareMap, teamColor, actionRunner, telemetry, startPose, false, true);
         drive = RobotPosition.getInstance().getDrive();
 
         telemetry.addData("Status", "Initialized (PathOnly)");
@@ -82,8 +82,6 @@ public class AutoRedTakeGroundballPathOnly extends LinearOpMode {
             telemetry.update();
         }
         waitForStart();
-
-        RobotPosition.getInstance().resetWithVisionAtStart(startPose, 12);
         final boolean startShoot = AutoStartOptions.startShoot();
 
         RobotStateStore.clear();
