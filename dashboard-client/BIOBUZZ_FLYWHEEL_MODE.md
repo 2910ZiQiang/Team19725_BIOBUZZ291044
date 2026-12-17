@@ -21,6 +21,7 @@
 
 - 第 1 行：`Op Mode`、`Telemetry` 与右侧跨两行的 `Configuration`，和官方 Dashboard 一样可直接改配置项。
 - 第 2 行：以 1 s 窗口滚动的目标 / 当前转速，**目标 = 橙色，当前 = 蓝色**，和 Dashboard 自带 Graph 一样按最新遥测批刷新。
+  两张卡右上角各有一个「标定」开关，打开后换成标定特化的三个数字（见文末「标定特化」）。
 - 第 3 行：事件卡片。每检测到一次起速 / 掉速，立即冻结一张放大图（0.3 s 前置 + 事件 + 1 s 后置）。
   卡片是**静态画一次**的，检测完成后不再逐帧重绘，不影响帧率。标题里给出：
 
@@ -90,6 +91,27 @@
 - 正式车的 4 条 `duty` 分解键由 `Shooter.setTelemetry()` 常驻发布（规范见
   `TeamCode/src/main/java/org/firstinspires/ftc/teamcode/FTC_Format.md` 第 9 节「飞轮遥测规范」）；
   老代码里的 `kS term / FF term / P term / I term` 也认。
+
+### 掉速应对模式（仅小飞轮）
+
+小飞轮（`shooterSmall`）多了一个可选的掉速应对模式，参数在 Dashboard 的
+`FlywheelDropParams` 卡片里改（模式是下拉框，改完下一帧生效）；大飞轮不受影响，始终是原算法。
+
+开启 `Shooter.telemetryDetailed` 后，小飞轮会多出这些诊断键：
+
+| 键 | 含义 |
+| --- | --- |
+| `shooterSmall drop mode` | 当前模式 `MODE1_ORIGINAL` / `MODE2_LOCK_DUTY` / `MODE3_BOOST_TARGET` / `MODE4_KP_SCHEDULE` |
+| `shooterSmall drop state` | 状态机阶段：`0` 未掉速、`1` 掉速中（速度还在掉）、`2` 回速中 |
+| `shooterSmall drop armed` | 是否已「布防」（误差到过目标附近才允许判掉速，防起转/换目标误判） |
+| `shooterSmall drop depth (tick/s)` | 本次掉速深度（误差峰值） |
+| `shooterSmall drop events` | 累计掉速次数（多球连发会累加，不设不应期） |
+| `shooterSmall drop err raw (tick/s)` | 判据用的原始误差 |
+| `shooterSmall lock duty active` / `lock duty remain (ms)` | 模式二：是否锁占空比 / 剩余锁定时间 |
+| `shooterSmall boost on` | 模式三：是否处于目标抬升状态 |
+| `shooterSmall kp stage` / `kp used` | 模式四：`0` 原 kp、`1` kpAccel、`2` kpDecel / 本帧实际使用的 kp |
+
+这些键只用于调参观察，飞轮事件卡片的掉速分组仍按目标/当前转速自行检测，不依赖它们。
 
 ### 选择性发帧（省带宽）也不会画出假 0
 
@@ -224,3 +246,39 @@ adb install -r TeamCode\build\outputs\apk\debug\TeamCode-debug.apk
 | `src/flywheel/eventChart.ts` | 事件放大图 + 卡片文案 |
 | `src/flywheel/dutyChart.ts` | 掉速期 duty 放大图（含 kS/FF/P/I 分解线） |
 | `src/flywheel/useDutyChartVisible.ts` | 「显示」开关的持久化（localStorage） |
+| `src/flywheel/calibration.ts` | 标定特化：解析 `AimModelCalibrationSimple` 的「上一发」log、当前这一发、标定模式开关 |
+| `.../FlywheelCalibrationBody.tsx` | 标定模式下卡片中间那块（pitch / vTgt / range 三个大号数字） |
+
+## 标定特化（AimModelCalibrationSimple）
+
+`AimModelCalibrationSimple` 每帧把「上一发」摘要打进 telemetry 的 log：
+
+```
+--- Last shot ---
+ball=SMALL pos=0.100 pitch=62.8deg cot=0.514 vTgt=1320 vAct=1320 range=39.5in vTgt2=1742400 vAct2=1742400 range2=1560.1 err=-24.1 RDY 12.8V
+```
+
+还没打过球时第二行是 `(no shot recorded yet)`。非 Simple 版（`AimModelCalibration`）前面多一个
+`Big#3 t=1.2s ` 前缀，所以解析按 token 抓、不锚定行首；`vTgt2=` / `range2=` 是平方项，
+正则里 `=` 紧跟数值，不会被误当成 `vTgt=` / `range=`。
+
+第 2 行的两张卡片各有一个「标定」开关（互不影响，**不持久化**，刷新即回到曲线模式）。
+打开后标题与「等待飞轮遥测…」状态行保留，中间换成三个大号数字：
+
+| 数字 | 字段 | 单位 | 颜色 |
+| --- | --- | --- | --- |
+| pitch | 舵机目标仰角 | deg | 紫 `#a78bfa` |
+| vTgt | 该发目标速度（1 s 窗口那种 tick/s） | tick/s | 橙（同目标线）|
+| range | 该发测距 | in | 绿 `#34d399` |
+
+字号按「站在机器人旁看平板」定：数值 `text-4xl`、标签与单位 `text-sm` 且单位另起一行（`text-4xl`
+的等宽 `1320` 约 86 px，拼上 `tick/s` 会在窄卡里溢出），值行 `leading-none` 把行高让给字号
+（v1.2.3 由 `text-2xl` / `text-xs` 放大而来），顶栏 `ball= / RDY` 也是 `text-sm`。
+
+映射（用户定的）：**标定哪一侧，数字就落在对侧那张卡** —— 打小飞轮（`ball=SMALL`）时数字显示在
+「大飞轮 目标/当前（1s 窗口）」卡上，打大飞轮时显示在小飞轮卡上。所以本卡与最新一发同侧时
+只写一句「最新一发来自本侧，标定数据显示在对侧那张卡」，不重复显示同一发数字。
+
+同一发被机器人重复发送时不会刷新「更新于」时间（内容真的变了才算新的一发）；新一轮 opmode
+启动时清空（与飞轮历史同策略）。标定模式下不订阅引擎、不重绘曲线。
+

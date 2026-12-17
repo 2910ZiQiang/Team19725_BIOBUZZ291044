@@ -32,6 +32,11 @@ android {
             jvmArgs '--add-opens', 'java.base/java.lang.reflect=ALL-UNNAMED'
             jvmArgs '--add-opens', 'java.base/java.util=ALL-UNNAMED'
             jvmArgs '--add-opens', 'java.base/java.io=ALL-UNNAMED'
+            // Mockito 5.12 依赖的 Byte Buddy 官方只支持到 Java 22；本机 JDK 更高，
+            // 不加这个开关会在 mock 普通类时抛 IllegalArgumentException。
+            jvmArgs '-Dnet.bytebuddy.experimental=true'
+            // 现代 JDK 默认禁止 JVM 自附加，导致 Mockito inline mock maker 初始化失败。
+            jvmArgs '-Djdk.attach.allowAttachSelf=true'
         }
     }
 }

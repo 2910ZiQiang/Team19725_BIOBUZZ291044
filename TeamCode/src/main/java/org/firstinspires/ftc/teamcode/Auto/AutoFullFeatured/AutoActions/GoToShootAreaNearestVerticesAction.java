@@ -10,9 +10,11 @@ import org.firstinspires.ftc.teamcode.Parameter.HypParams;
 import org.firstinspires.ftc.teamcode.Parameter.TeamColor;
 import org.firstinspires.ftc.teamcode.Processors.RobotPosition.RobotPosition;
 import org.firstinspires.ftc.teamcode.utility.Geometry.ConvexPolygon;
+import org.firstinspires.ftc.teamcode.utility.HiveRoutePlanner;
 import org.firstinspires.ftc.teamcode.utility.Vector2D;
 
-import java.util.Arrays;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * 依次抵达两个发射区域中各自距离场地原点最近的顶点。
@@ -77,8 +79,13 @@ public class GoToShootAreaNearestVerticesAction implements Action {
         // 行驶中在路径两个三等分点处面向最近的 Hive 端点，并据实时球门判断是否在抬升侧：
         // 目标取「第二个顶点」所在的发射区域，若该区域不在抬升侧则改道去另一个发射区域的最近点
         int targetAreaIndex = firstNearest ? HiveRouteAction.SECOND : HiveRouteAction.FIRST;
+
+        // 两段各自先经 HiveRoutePlanner 规划绕行途经点（末项为各段终点），避免直线压禁线
+        List<Pose2d> nodes = new ArrayList<>();
+        nodes.addAll(HiveRoutePlanner.waypoints(teamColor, currentPose, firstVertexPose, false));
+        nodes.addAll(HiveRoutePlanner.waypoints(teamColor, firstVertexPose, secondVertexPose, false));
         this.trajectoryAction = new ShootAreaApproachAction(teamColor, currentPose,
-                Arrays.asList(firstVertexPose, secondVertexPose), targetAreaIndex, false);
+                nodes, targetAreaIndex, false);
     }
 
     @Override

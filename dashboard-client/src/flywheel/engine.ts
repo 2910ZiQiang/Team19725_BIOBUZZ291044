@@ -120,12 +120,22 @@ class FlywheelEngine {
           continue;
         }
         const hint = this.keyHints[side];
-        if (hint.target !== keys.target || hint.current !== keys.current || hint.duty !== keys.duty) {
+        if (
+          hint.target !== keys.target ||
+          hint.current !== keys.current ||
+          hint.duty !== keys.duty ||
+          hint.dropEvents !== keys.dropEvents
+        ) {
           this.keyHints[side] = keys;
         }
         const target = parseNumber(keys.target !== undefined ? data[keys.target] : undefined);
         const current = parseNumber(keys.current !== undefined ? data[keys.current] : undefined);
         const duty = parseNumber(keys.duty !== undefined ? data[keys.duty] : undefined);
+        // 掉速计数器：通道不存在（detailed 未开）时 parseNumber 直接给 NaN，
+        // 检测器与图表都按「没有真值」处理，不会报错也不会画线画歪。
+        const dropEvents = parseNumber(
+          keys.dropEvents !== undefined ? data[keys.dropEvents] : undefined,
+        );
         const parts: DutyParts = {
           ks: parseNumber(keys.ks !== undefined ? data[keys.ks] : undefined),
           ff: parseNumber(keys.ff !== undefined ? data[keys.ff] : undefined),
@@ -148,7 +158,7 @@ class FlywheelEngine {
         if (this.activeIndex[side] < 0 && Number.isFinite(target) && target > 0) {
           this.activeIndex[side] = series.t.length - 1;
         }
-        this.detectors[side].push(t, target, current, duty, parts);
+        this.detectors[side].push(t, target, current, duty, parts, dropEvents);
         appended = true;
       }
       if (!appended) {

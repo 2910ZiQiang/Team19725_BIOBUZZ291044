@@ -1,11 +1,19 @@
 import { drawChart } from './chart';
-import type { ChartReferenceLine, ChartStyle } from './chart';
+import type {
+  ChartLegendItem,
+  ChartReferenceLine,
+  ChartStyle,
+  ChartTimeMark,
+} from './chart';
 import {
   BALL_COLORS,
   BALL_SPAN_ALPHA,
   BAND_COLOR,
   CURRENT_COLOR,
   TARGET_COLOR,
+  TRIGGER_ALPHA,
+  TRIGGER_COLOR,
+  TRIGGER_LABEL,
 } from './constants';
 import type { FlywheelEvent } from './types';
 
@@ -146,6 +154,85 @@ export function describeEvent(event: FlywheelEvent): string[] {
 }
 
 /**
+ * 掉速补偿被触发的时刻列表 —— 事件卡与 duty 卡上的红色纵向虚线画在这里。
+ *
+ * 数据来源按优先级：
+ *
+ * 1. **机器人端真值**：`shooterSmall drop events`（只有
+ *    `Shooter.telemetryDetailed` 打开时才发）。机器人侧状态机在判据
+ *    `目标 − 当前 > 80 tick/s` 成立的那一帧就把补偿做掉并让计数器 +1，所以
+ *    「计数器自增的那一帧」就是补偿真正发生的时刻，误差不超过一个遥测周期
+ *    （约 20 ms）。只要窗口里看得到自增，就用它。
+ *
+ * 2. **退化锚点 `tStart`**：计数器整条通道缺失（detailed 没开、大飞轮目前固定
+ *    MODE1 不发这些键），或这段窗口里一次自增都没看到，就退化为每个球的
+ *    `tStart`。Dashboard 的 `tStart` 是判据 R2 定义的**最深点（谷底）**，而机器人
+ *    在误差刚越过 80 tick/s 时触发，实际比谷底早约 0.06~0.12 s；现有遥测里拿不到
+ *    更靠近触发点的锚，`tStart` 就是最接近的那一个。整卡统一用同一种来源，两张卡
+ *    才能横向对照，所以不做「部分球用真值、部分球用谷底」的混合。
+ *
+ * 同一时刻只保留一条线：连发时多个球可能落在同一像素列，重复画只会让虚线更脏。
+ */
+export function triggerTimes(event: FlywheelEvent): number[] {
+  if (event.kind !== 'drop') {
+    return [];
+  }
+
+  const counterT: number[] = [];
+  const counter: number[] = [];
+  for (const sample of event.samples) {
+    if (Number.isFinite(sample.dropEvents)) {
+      counterT.push(sample.t);
+      counter.push(sample.dropEvents);
+    }
+  }
+  // 第一帧没有参照值，只能从第二帧开始比较；计数器是单调不减的累计量
+  const fromCounter: number[] = [];
+  for (let i = 1; i < counter.length; i += 1) {
+    if (counter[i] > counter[i - 1]) {
+      fromCounter.push(counterT[i]);
+    }
+  }
+
+  const times = fromCounter.length > 0
+    ? fromCounter
+    : event.balls.length > 0
+      ? event.balls.map((ball) => ball.tStart)
+      : [event.tStart];
+
+  const unique: number[] = [];
+  for (const t of times) {
+    if (!Number.isFinite(t)) {
+      continue;
+    }
+    if (unique.some((other) => Math.abs(other - t) < 1)) {
+      continue;
+    }
+    unique.push(t);
+  }
+  return unique.sort((a, b) => a - b);
+}
+
+/** 补偿触发线的绘制参数（颜色 / 虚线 / 透明度集中在这里，两张卡共用）。 */
+export function triggerMarks(event: FlywheelEvent): ChartTimeMark[] {
+  return triggerTimes(event).map((t) => ({
+    t,
+    color: TRIGGER_COLOR,
+    dashed: true,
+    lineWidth: 1,
+    alpha: TRIGGER_ALPHA,
+  }));
+}
+
+/** 图例里的「补偿触发」示例键；没有线时返回空数组，免得图例撒谎。 */
+export function triggerLegendMarks(event: FlywheelEvent): ChartLegendItem[] {
+  if (triggerTimes(event).length === 0) {
+    return [];
+  }
+  return [{ name: TRIGGER_LABEL, color: TRIGGER_COLOR, dashed: true }];
+}
+
+/**
  * Draws the fixed zoom of one detected event. Called once when the event is
  * complete; the card is never re-rendered afterwards, so detection cost stays
  * off the frame path.
@@ -237,6 +324,8 @@ export function drawEventChart(
     xTickFormat: signedTicks(event.tStart),
     refLines,
     spans,
+    timeMarks: triggerMarks(event),
     annotations,
+    legendExtra: triggerLegendMarks(event),
   });
 }

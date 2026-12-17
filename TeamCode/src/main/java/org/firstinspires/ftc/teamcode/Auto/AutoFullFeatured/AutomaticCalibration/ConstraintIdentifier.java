@@ -23,14 +23,15 @@ package org.firstinspires.ftc.teamcode.Auto.AutoFullFeatured.AutomaticCalibratio
  *
  * <p>本类纯静态、无硬件依赖，可直接在 JVM 单元测试中用构造数据验证。
  */
+@com.acmerobotics.dashboard.config.Config
 public final class ConstraintIdentifier {
 
     /** 相对偏差分母保护值（in/s） */
     public static final double SPEED_EPS = 1e-6;
     /** 默认安全系数：取打滑前峰值的 85%，留出控制裕量 */
-    public static final double DEFAULT_SAFETY = 0.85;
+    public static double DEFAULT_SAFETY = 0.85;
     /** 默认打滑判据容差：相对偏差超过 25% 判为打滑 */
-    public static final double DEFAULT_SLIP_TOL = 0.25;
+    public static double DEFAULT_SLIP_TOL = 0.25;
 
     private ConstraintIdentifier() {
     }

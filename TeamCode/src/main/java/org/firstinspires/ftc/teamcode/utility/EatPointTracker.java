@@ -19,9 +19,9 @@ import java.util.Set;
  *   <li>后续 Action 构造时用 {@link #nearestUnvisitedIndex(TeamColor, double, double)} 选择目标。</li>
  * </ul>
  *
- * <p><b>队伍坐标约定</b>：共享取球点 {@link HypParams#EatPoint1} / {@link HypParams#EatPoint2}
- * 位于场地 -y 侧（红队一侧）。红队直接使用这两个点；蓝队取其<b>中心对称点</b>
- * {@code (x,y)->(-x,-y)}（位于 +y 侧，与蓝队发射区同侧）。红蓝两队对同一个取球点序号
+ * <p><b>队伍坐标约定</b>：红队和蓝队取球点在 {@link HypParams} 中分别定义
+ * （{@link HypParams#EatPoint1}/{@link HypParams#EatPoint2} vs {@link HypParams#EatPoint1Blue}/
+ * {@link HypParams#EatPoint2Blue}），互为原点中心对称。红蓝两队对同一个取球点序号
  * 共享同一条「已访问」记账（即蓝队到过中心对称点后，该序号对红队也视为已访问）。
  */
 public final class EatPointTracker {
@@ -67,19 +67,20 @@ public final class EatPointTracker {
     /**
      * 返回某队某个取球点的场地坐标。
      *
-     * <p>红队为共享的 {@link HypParams#EatPoint1} / {@link HypParams#EatPoint2}；
-     * 蓝队取其中心对称点 {@code (x,y)->(-x,-y)}。
+     * <p>直接读取 {@link HypParams} 中对应队伍的取球点字段：
+     * 红队用 {@link HypParams#EatPoint1} / {@link HypParams#EatPoint2}；
+     * 蓝队用 {@link HypParams#EatPoint1Blue} / {@link HypParams#EatPoint2Blue}。
      *
      * @param team       队伍颜色
      * @param pointIndex 取球点序号：{@link #FIRST} 或 {@link #SECOND}
      * @return 取球点场地坐标（英寸）
      */
     public static Vector2D eatPoint(TeamColor team, int pointIndex) {
-        Vector2D p = (pointIndex == FIRST) ? HypParams.EatPoint1 : HypParams.EatPoint2;
+        boolean first = (pointIndex == FIRST);
         if (team == TeamColor.RED) {
-            return new Vector2D(p);
+            return first ? HypParams.EatPoint1 : HypParams.EatPoint2;
         }
-        return new Vector2D(-p.getX(), -p.getY());
+        return first ? HypParams.EatPoint1Blue : HypParams.EatPoint2Blue;
     }
 
     /**

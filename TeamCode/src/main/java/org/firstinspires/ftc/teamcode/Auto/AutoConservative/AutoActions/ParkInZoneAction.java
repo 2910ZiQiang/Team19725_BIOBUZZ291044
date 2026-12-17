@@ -6,6 +6,7 @@ import com.acmerobotics.dashboard.config.Config;
 import com.acmerobotics.dashboard.telemetry.TelemetryPacket;
 import com.acmerobotics.roadrunner.Action;
 import com.acmerobotics.roadrunner.Pose2d;
+import com.acmerobotics.roadrunner.TrajectoryActionBuilder;
 
 import com.qualcomm.robotcore.util.ElapsedTime;
 import com.qualcomm.robotcore.util.RobotLog;
@@ -15,6 +16,7 @@ import org.firstinspires.ftc.teamcode.Parameter.TeamColor;
 import org.firstinspires.ftc.teamcode.Processors.RobotPosition.RobotPosition;
 import org.firstinspires.ftc.teamcode.RoadRunner.MecanumDrive;
 import org.firstinspires.ftc.teamcode.utility.Geometry.ConvexPolygon;
+import org.firstinspires.ftc.teamcode.utility.HiveRoutePlanner;
 import org.firstinspires.ftc.teamcode.utility.Vector2D;
 
 import java.util.ArrayList;
@@ -132,9 +134,12 @@ public class ParkInZoneAction implements Action {
                     + " zone=" + selectedZone
                     + " parkPose=" + parkPose);
 
-            trajectoryAction = drive.actionBuilder(current)
-                    .strafeToLinearHeading(parkPose.position, parkPose.heading.toDouble())
-                    .build();
+            // 沿 Hive 途经点规划（绕开模式），避免停靠途中直线压到 Hive 禁线
+            TrajectoryActionBuilder builder = drive.actionBuilder(current);
+            for (Pose2d wp : HiveRoutePlanner.waypoints(teamColor, current, parkPose, false)) {
+                builder = builder.strafeToLinearHeading(wp.position, wp.heading.toDouble());
+            }
+            trajectoryAction = builder.build();
         }
 
         packet.put(TAG, "driving to zone " + selectedZone);

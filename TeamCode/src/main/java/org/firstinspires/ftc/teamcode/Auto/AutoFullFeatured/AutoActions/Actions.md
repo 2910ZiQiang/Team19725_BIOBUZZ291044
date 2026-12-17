@@ -30,12 +30,11 @@
    maxProfileAccel` 恢复为 `60 / -60 / 60`，防止沿用 TeleOp 的 80 设置。
    原理、标定与验证方法见
    [`RoadRunner/时间最优运动.md`](../../../RoadRunner/时间最优运动.md)。
-7. **多段组合**（`SequentialAction` / `ParallelAction`）：可把一个完整周期合成单个 Action 入队，
-   并用 `utility/DeferredAction` 包装移动段，使其仍在**执行时**才构造（避免用旧位姿规划）。
-   但需注意：`MecanumDrive.actionBuilder` 的 `beginEndVel = 0`，Road Runner 的 `profile()`
-   用同一个值同时作为**起点与终点速度**，因此**每一份 `build()` 出来的轨迹必然以 v=0 结束**——
-   任何 Action 组合器都无法消除两条独立轨迹之间的物理停车。
-   「周期组合」见第 13 / 14 节——两者都是「到点停车吃球」，区别只在投递粒度。
+7. **末速度说明**：`MecanumDrive.actionBuilder(start)` 默认 `beginEndVel=0`，
+   Road Runner profile 用同一值作起终点速度 → 未显式传参的轨迹以 v=0 结束（动作间有物理停车）。
+   **HiveRouteAction 显式传 `actionBuilder(start, PARAMS.maxWheelVel)`**，
+   末速度 = 最大移速，减少与后续 Action 衔接时的停车损失（见 HiveRouteAction.java L198-199 注释）。
+   EatPointSpeedCalib 的 CALIB_RUN 段传 `calibSpeed`，末速度 = 标定段速度。
 8. **铲子提前放下**：前往取球点的移动 Action（`GoToUnvisitedEatPoint*` / `GoToEatPointAction` /
    `GoToNearestEatPointAction` / `ContinuousRouteAction`）接收 `Sweeper`，每帧用
    「剩余直线距离 ÷ 线速度」估算 ETA，当 ETA ≤ `HiveRouteAction.shovelLeadMs`
@@ -57,12 +56,12 @@
 | `GoToOtherShootAreaAvoidHiveAction` | 绕开 Hive（外侧）前往另一发射区域并预瞄球门 | `(TeamColor, Pose2d goal)` |
 | `GoToNearestShootAreaAvoidHiveAction` | 绕开 Hive（外侧）前往**最近**发射区域内离机器人最近的可发射点 | `(TeamColor, Pose2d goal)` 或 `(TeamColor, Pose2d goal, Sweeper)` |
 | `GoToNearestShootAreaViaHiveAction` | 经 Hive 正下方前往**最近**发射区域内离机器人最近的可发射点 | `(TeamColor, Pose2d goal)` 或 `(TeamColor, Pose2d goal, Sweeper)` |
-| `AutoAimAction` | 底盘不动，炮台自动瞄准并发射（Turret 自动扣扳机） | `(MecanumDrive, Turret)` |
-| `AutoTurretAimShootWithChassisAction` | 底盘主动转向球门辅助瞄准，炮台自动瞄准并发射 | `(MecanumDrive, Turret)` |
+| `AutoAimAction` | 底盘不动，炮台自动瞄准并发射（Turret 自动扣扳机） | `(MecanumDrive, Turret turretBig, Turret turretSmall)` |
+| `AutoTurretAimShootWithChassisAction` | 底盘主动转向球门辅助瞄准，炮台自动瞄准并发射 | `(MecanumDrive, Turret turretBig, Turret turretSmall)` |
 | `EatAction` | 底盘原地不动（每帧驱动归零），集球器吃球（默认 2.5 s）后停转 | `(Sweeper)` 或 `(Sweeper, long durationMs)` |
 | `ParkInZoneAction` | T-3s 检测整机是否接触场地边框，接触则开到安全位置停靠，否则原地停止 | `(MecanumDrive, ElapsedTime matchTime, long durationMs, long leadTimeMs)` |
-| `AutoCycleAction` | **保守版**：把「去取球点 → 吃球 → 去指定发射区 →（可选）瞄准」合成一个 Action（取球点仍停车） | `(TeamColor, Sweeper, Turret, Pose2d goal)` 或 `(…, int targetShootAreaIndex)`（0=otherShootArea /默认；1=FIRST；2=SECOND）；旧 boolean `goFirstShootArea` 兼容构造保留 |
-| `ContinuousRouteAction` | **合成版**：轨迹1（起点→取球点，绕开 Hive）→ 停车吃球 → 轨迹2（取球点→指定发射区）→（可选）瞄准；**两段轨迹之间停车** | `(TeamColor, Sweeper, Turret, Pose2d goal)` 或 `(…, int targetShootAreaIndex)`（同 AutoCycleAction）；旧 boolean 兼容构造保留 |
+| `AutoCycleAction` | **保守版**：把「去取球点 → 吃球 → 去指定发射区 →（可选）瞄准」合成一个 Action（取球点仍停车） | `(TeamColor, Sweeper, Turret turretBig, Turret turretSmall, Pose2d goal)` 或 `(…, int targetShootAreaIndex)`（0=otherShootArea /默认；1=FIRST；2=SECOND）；旧 boolean `goFirstShootArea` 兼容构造保留 |
+| `ContinuousRouteAction` | **合成版**：轨迹1（起点→取球点，绕开 Hive）→ 停车吃球 → 轨迹2（取球点→指定发射区）→（可选）瞄准；**两段轨迹之间停车** | `(TeamColor, Sweeper, Turret turretBig, Turret turretSmall, Pose2d goal)` 或 `(…, int targetShootAreaIndex)`（同 AutoCycleAction）；旧 boolean 兼容构造保留 |
 | `ShootAreaApproachAction` | 「前往发射区域」类 Action 的行驶内核：路径三等分点处面向最近一次有效判定的 Hive 侧 + 抬升侧判定 + 必要时改道 | `(TeamColor, Pose2d start, List<Pose2d> baseWaypoints, int targetAreaIndex, boolean replanThroughHive)` |
 
 > 所有 **前往发射区域** 的移动 Action（`GoToShootAreaAction`、`GoToShootAreaNearestVerticesAction`、
@@ -113,8 +112,10 @@ new GoToShootAreaNearestVerticesAction(TeamColor.RED, HypParams.RedAudienceUp);
 
 ## 4. GoToEatPointAction
 
-**作用**：取球点为底盘前端（按**放下铲子的最前端 / 铲尖**计）的目标点（`HypParams.EatPoint1=(24,-72)`、
-`EatPoint2=(-72,-24)`，场地固定坐标不分红蓝）。构造时：
+**作用**：取球点为底盘前端（按**放下铲子的最前端 / 铲尖**计）的目标点，红蓝队各有专属坐标
+（`HypParams.EatPoint1/EatPoint2` 红队 `(24,-72)` / `(-72,-24)`；
+`HypParams.EatPoint1Blue/EatPoint2Blue` 蓝队 `(-24,72)` / `(72,24)`，互为原点中心对称）。
+构造时：
 1. 用 `ChassisGeometry.centerPoseFromShovelFrontTarget` 由取球点反推底盘中心位姿
    ——铲尖恰好落在取球点，且车头面朝取球点（中心到铲尖距离 =
    `HypParams.chassisHalfLengthIn + HypParams.shovelDownExtraIn`，其余动作仍按 `chassisHalfLengthIn`）；
@@ -128,10 +129,10 @@ new GoToShootAreaNearestVerticesAction(TeamColor.RED, HypParams.RedAudienceUp);
 
 ## 5. GoToNearestEatPointAction
 
-**作用**：构造时计算底盘中心到 `EatPoint1` / `EatPoint2` 的直线距离，自动选近者，
-其余同 `GoToEatPointAction`。
+**作用**：构造时调用 `EatPointTracker.eatPoint(teamColor, FIRST/SECOND)` 拿到红蓝专属取球点，
+计算底盘中心到两者的直线距离，自动选近者；其余同 `GoToEatPointAction`。
 
-**构造**：`new GoToNearestEatPointAction()`；推荐 `new GoToNearestEatPointAction(sweeper)`。
+**构造**：`new GoToNearestEatPointAction(teamColor)`；推荐 `new GoToNearestEatPointAction(teamColor, sweeper)`。
 
 ## Hive 路线几何约束（`GoTo*ViaHive` / `GoTo*AvoidHive` 共用）
 
@@ -151,22 +152,98 @@ new GoToShootAreaNearestVerticesAction(TeamColor.RED, HypParams.RedAudienceUp);
 两者都**不得与 Hive 禁线接触**（`HiveRoutePlanner.isFootprintTouchingForbiddenLine`）。
 
 **规划策略**：中转途经点航向统一为 0（面向 +x），使外接矩形轴对齐；内车道
-`y=±12.5`（禁线与矩形内侧边界的中点），纵向车道 `x=±(24 + 对角半长 + 间隙)`、
-外侧车道 `y=±(25 + 对角半长 + 间隙)`（对角半长 = √(半长²+半宽²)，间隙
-`HypParams.hiveAvoidClearanceIn`）。
+`y=±12.5`（禁线与矩形内侧边界的中点，但会被 `traverseY()` 夹到「整机边缘距禁线
+≥ `hiveAvoidClearanceIn`」的安全上界内，默认间隙 4 in 时约 `±11.4`），
+纵向车道 `x=±(24 + 对角半长 + 间隙)`、外侧车道 `y=±(25 + 对角半长 + 间隙)`
+（对角半长 = √(半长²+半宽²)，间隙 `HypParams.hiveAvoidClearanceIn` = 4 in）。
 
 **约束边界**：起点、终点分别位于发射区域 / 取球点，可能本身就贴着矩形边缘
 （发射区域与矩形相邻），因此「整机完全位于矩形之外」仅对**中转途经点及其间的车道段**
 成立。车道取值与间隙需**实机标定**。
 
-**队伍对称**：蓝队全部几何为中心对称——取球点取 `(x,y)->(-x,-y)`、矩形与禁线为红队的
-中心对称、车道 y 取反、纵向车道 x 相同。
+**队伍对称**：蓝队全部几何为中心对称——取球点直接从 `HypParams.EatPoint1Blue/EatPoint2Blue` 读取（已在代码里按 `(x,y)->(-x,-y)` 预计算），矩形与禁线为红队的中心对称、车道 y 取反、纵向车道 x 相同。
+
+### HiveRoutePlanner 路径规划增强（相对原始版本的 3 项改进）
+
+| # | 改进 | 实现 | 效果 |
+|---|------|------|------|
+| 1 | **最短侧绕行自动选择** | `HiveRoutePlanner.shortestAroundSide(team, start, finalPose)` 分别估算左右两侧绕行总长度，选较短的一侧 | 起点在 x 负侧、终点也在 x 负侧时，不再硬选 startSide 所在侧，可能切到另一侧绕开 Hive 更短 |
+| 2 | **绕角弧线插值** | `HiveRoutePlanner.addCornerArcs(wps, radius)` 检测所有转角 ≥30° 的 sharp corner，插入 3 个以 corner 为圆心的圆弧 waypoints | 90° 车道切换处的转弯变成平滑外凸圆弧，轨迹曲率受限、无贴角风险 |
+| 3 | **运行时 blocked → 三重门槛分级改道**（优先级：已走占比 → 禁区长度 → 反侧外车道） | ① `traversedFraction ≥ rerouteMaxTraversedFraction`（默认 0.65）→ 已走太长，不改道；② `dangerousLen ≤ rerouteMinDangerousLenIn`（默认 6 in）→ 禁区穿越段短，不改道；③ 先试反侧外车道，反侧也 blocked 才 throughHive=true | 已走长 / 禁区短都不改道；剩余够长且禁区够长才优先保持绕 Hive 外，两侧都不行才走底部 |
+
+**绕角弧线参数**：
+- `cornerArcRadius(team, throughHive)` 分模式：
+  - `throughHive=false`（外车道绕行）：受「弧线不得切进矩形外扩 keepOut 带」限制，
+    取 `(√2−1)·keepOut` ≈ **6.8 in**（间隙 4 in 时），远小于 raw
+  - `throughHive=true`（经 Hive 底部）：**raw** = keepOut + 0.25 ≈ **16.5 in**，转角在 Hive 内部不受禁线约束，仅受底盘尺寸限制
+  - keepOut = footprintDiagonalHalf + hiveAvoidClearanceIn = 12.28 + 4.0
+  - 圆弧方向由 cross(v_in, v_out) 决定——**始终插入在转角外侧（远离障碍物的方向）**
+
+**几何 Blocked 判定**（无需传感器）：
+```
+threshold = chassisHalfWidthIn + hiveAvoidClearanceIn     // ≈ 12.5 in
+blocked = 外车道路径 waypoints 上每 4 in 采样点 p
+            → pointSegmentDistance(p, HiveForbiddenLineAB)
+            任意点距离 < threshold → blocked=true
+```
+
+**分级改道链路**（blocked=true 时）：
+```
+blocked=true
+ ├─ 计算 dangerousLen = remainingDangerousLength(team, current, final, throughHive=false)
+ │   （沿剩余外车道路径逐点采样，统计到禁线距离 < threshold 的段长总和）
+ │
+ ├─ dangerousLen < rerouteMinDangerousLenIn (默认 6 in)？
+ │   YES → 不改道，让机器继续走完当前轨迹（机器已在禁区深处，短距离内改道无意义）
+ │
+ ├─ NO：先试反侧外车道：
+ │     oppositeSide = otherAroundSide(team, current, final)
+ │     oppWps = waypoints(team, current, final, throughHive=false, forcedSide=oppositeSide)
+ │     oppBlocked = isPathTooCloseToForbiddenLine(team, oppWps, threshold)
+ │     ├─ oppBlocked=false → rebuildTrajectory(oppWps)     ← 优先！保持绕 Hive 外
+ │     └─ oppBlocked=true  → 走 throughHive=true ↓
+ │
+ └─ switchToThroughHive(): waypoints(..., true) → rebuildTrajectory
+```
+
+物理含义：若沿某侧外车道行驶时机器半宽 + 安全间隙不能被禁线满足 →
+先看剩余危险段还有多长。很短（< 6 in）说明机器已在禁区深处，盲目改道只会让它反复穿越禁线 → **继续执行原轨迹**。足够长 → 先试反侧外车道是否可行，可行就换；两侧都不行才走 Hive 底部。
+
+**Dashboard 可调参数**（`HiveRouteAction` 类已 `@Config`）：
+| 字段 | 默认 | 含义 |
+|------|------|------|
+| `useGeometryBlockedCheck` | `true` | 启用几何 blocked 判定 |
+| `rerouteMinDangerousLenIn` | `6.0` in | 禁区内路径安全阈值：穿越段长度 ≤ 此值不改道 |
+| `rerouteMaxTraversedFraction` | `0.65` | 已行驶占比上限：traversed ≥ 此值不改道 |
+| `blockedCheckIntervalMs` | `100` ms | blocked 判定重规划间隔（每 N ms 才重算 waypoints，避免每帧规划） |
+| `blockedRoutePredicate` | `pose -> false` | 可选外部判定（与几何判定 OR 合并） |
+
+### GoToNearestShootAreaViaHiveAction 新增 areaIndex 构造
+
+原构造 `(team, goal, [sweeper])` 内部按当前位姿就近选 FIRST / SECOND 发射区（`currentShootAreaIndex`），
+不适用于调用方已按 HIVE 抬升侧等规则决定好目标发射区的场景。
+
+新增两个重载：
+```java
+// GoToNearestShootAreaAvoidHiveAction（静态方法）
+nearestShootAreaTargetPose(teamColor, int areaIndex, Pose2d goal)
+    // 指定 areaIndex（FIRST / SECOND）而非就近选择，计算 finalPose
+
+// GoToNearestShootAreaViaHiveAction（公开构造）
+(teamColor, Pose2d goal, int areaIndex)
+(teamColor, Pose2d goal, int areaIndex, Sweeper sweeper)
+    // 按调用方指定的 areaIndex 走 Hive 底部路线
+```
+
+4 个 `*HiveAlign` OpMode 的 TO_SHOOT_2 改道分支正是使用这些 areaIndex 构造，
+确保当 HIVE 抬升侧与原计划发射区不一致时，能精确抵达正确的目标发射区。
 
 ## 6. GoToUnvisitedEatPointViaHiveAction
 
 **作用**：从机器人所在发射区域出发，**经 Hive 正下方**前往此前未到达过的吸球点。
 1. 「未访问取球点」由 `utility/EatPointTracker` 共享状态决定：在未访问的取球点中选距
-   机器人最近者（两个都已访问时退回取最近者）；红队用共享取球点，蓝队用其中心对称点；
+   机器人最近者（两个都已访问时退回取最近者）；取球点坐标由 `EatPointTracker.eatPoint(team, idx)`
+   直接读取（红蓝各有专属字段，互为中心对称）；
 2. 由 `ChassisGeometry.centerPoseFromShovelFrontTarget` 反推使铲尖到位、车头朝取球点的中心位姿；
 3. 途经点由 `HiveRoutePlanner.waypoints(..., throughHive=true)` 生成；
 4. 到达后 `onComplete()` 调用 `EatPointTracker.markVisited(pointIndex)`。
@@ -260,16 +337,19 @@ new GoToShootAreaNearestVerticesAction(TeamColor.RED, HypParams.RedAudienceUp);
 **作用**：底盘全程保持静止（`setDrivePowers(0,0,0)`），由 {@link Turret} 独立完成
 **平转 + 俯仰 + 飞轮加速 + 自动扣扳机**的完整瞄准与发射流程。
 
-**瞄准与发射主体**：`Turret.update(allowFire, preload, false, false)`
-- 内部从 `RobotPosition.getGoalPose()` 读取球门（已由 HIVE 抬升侧自动选择 Up/Down）；
-- 平转到位 + 飞轮到位 + 俯仰到位时，由 `TriggerGate` 自动扣扳机并保持 `fireHoldTime`；
-- 返回 `FireReady(big, small)` 表示两个发射器是否就绪。
+**瞄准与发射主体**：两个独立 `Turret` 实例
+- 大球 `turretBig.update(false, preload, false)`：**只预载**，不发射；
+- 小球 `turretSmall.update(allowFire, preload, false)`：负责自动瞄准并扣扳机；
+- 各实例内部从 `RobotPosition.getGoalPose()` 读取球门（已由 HIVE 抬升侧自动选择 Up/Down），
+  平转各自指向「本炮台位置 → 球门两端点」方向的角平分线；
+- 平转到位 + 飞轮到位 + 俯仰到位时，由单侧 `TriggerGate` 自动扣扳机并保持 `fireHoldTime`；
+- 返回值表示该实例是否具备发射条件（`bigReady` / `smallReady`，就绪判据取 `smallReady`）。
 
 **完成条件**（任一满足即返回 `false`）：
-- 大球或小球扳机从「释放」回到「关闭」（`isBigFiring` / `isSmallFiring` 的**下降沿**）—— 一次发射完成；
+- 小球扳机从「释放」回到「关闭」（`turretSmall.isFiring()` 的**下降沿**）—— 一次发射完成；
 - 超过 `timeoutMs` 毫秒。
 
-结束时自动 `turret.stop()`（停飞轮、关扳机），底盘保持 0 速度。
+结束时自动对两个实例 `stop()`（停飞轮、关扳机）并清除 `fireHoldTimeOverride`，底盘保持 0 速度。
 
 > ⚠️ 本 Action **不再判断底盘航向是否对准**——发射权完全交给 Turret 的就绪判据，
 > 只要炮台到位且机构就绪就会发射。超时与成功都返回 `false`，遥测 `AutoAim = Timeout / Fired` 可区分。
@@ -282,7 +362,7 @@ new GoToShootAreaNearestVerticesAction(TeamColor.RED, HypParams.RedAudienceUp);
 | `preload` | `true` | 是否启用预载（飞轮按预载转速待命，缩短响应） |
 | `timeoutMs` | 5000 | 超时强制结束 (ms) |
 
-**构造**：`new AutoAimAction(drive, turret)`。
+**构造**：`new AutoAimAction(drive, turretBig, turretSmall)`。
 
 ## 10.5 AutoTurretAimShootWithChassisAction（底盘旋转辅助瞄准与发射）
 
@@ -292,7 +372,7 @@ new GoToShootAreaNearestVerticesAction(TeamColor.RED, HypParams.RedAudienceUp);
 **控制分工**：
 - **底盘**：PD 控制角速度，使车头朝向球门
   `desiredHeading = atan2(goalY-y, goalX-x)`，误差归一化到 `[-π, π]`，死区内输出 0；
-- **炮台**：`Turret.update(...)` 自动瞄准并发射（同 {@link AutoAimAction}）。
+- **炮台**：两个 `Turret` 实例同 {@link AutoAimAction}（大球仅预载、小球自动瞄准并发射）。
 
 底盘转向把目标拉到炮台行程中心附近，炮台只需补偿剩余小角度，总响应最快。
 本 Action 不判断底盘是否已对准——发射权同样交给 Turret。
@@ -311,7 +391,7 @@ new GoToShootAreaNearestVerticesAction(TeamColor.RED, HypParams.RedAudienceUp);
 | `headingTol` | 1.5° | 底盘转向死区 (rad) |
 | `timeoutMs` | 6000 | 超时强制结束 (ms) |
 
-**构造**：`new AutoTurretAimShootWithChassisAction(drive, turret)`。
+**构造**：`new AutoTurretAimShootWithChassisAction(drive, turretBig, turretSmall)`。
 
 ## 11. EatAction
 
@@ -402,7 +482,7 @@ List<Action> steps = new ArrayList<>();
 steps.add(new DeferredAction(() -> new GoToUnvisitedEatPointAvoidHiveAction(teamColor, sweeper)));
 steps.add(new EatAction(sweeper));
 steps.add(new DeferredAction(() -> new GoToOtherShootAreaViaHiveAction(teamColor, goal)));
-if (includeAim) steps.add(new AutoAimAction(drive, turret));
+if (includeAim) steps.add(new AutoAimAction(drive, turretBig, turretSmall));
 return new SequentialAction(steps);
 ```
 
@@ -415,7 +495,7 @@ return new SequentialAction(steps);
 **构造 / 接入**：
 
 ```java
-actionRunner.add(new AutoCycleAction(teamColor, sweeper, turret, HypParams.BlueAudienceUp));
+actionRunner.add(new AutoCycleAction(teamColor, sweeper, turretBig, turretSmall, HypParams.BlueAudienceUp));
 ```
 
 **注意**：本 Action 只能消除调度空档，**不能**消除轨迹之间的减速到零（吃球段与移动段仍是独立轨迹）。
@@ -620,7 +700,7 @@ TO_SHOOT_AREA  → 三层优先级：
                  3. 否则 → 投 GoToShootAreaAction(SECOND)（默认第二发射区域）
 AIM_SHOOT      → 瞄准发射 Action（1 发）
 CYCLE_END      → cyclesDone++；未满 CYCLES 回 TO_EAT_POINT，满则转 PARKING
-PARKING        → ParkInZoneAction
+PARKING        → 炮台回正（turret.update(0, 31.25°, 53.4°, 0, 0, false, false)）+ ParkInZoneAction
 STOP
 ```
 
@@ -659,7 +739,7 @@ STOP
 
 > 按此约定，红队两个吃球点 `(24,-72)`、`(-72,-24)`、两个发射区域（`y ∈ [-30,-3]`）、
 > Hive 正下方矩形（`y ∈ [-25,-1]`）与 `HiveRoutePlanner` 的全部车道
-> （内侧 `y = -12.5`、外侧 `y = -39.7`）均落在 `y < 0`，属于红队本方半区，与「不走非我方联盟半区」一致；
+> （内侧 `y ≈ -11.4`、外侧 `y ≈ -41.4`）均落在 `y < 0`，属于红队本方半区，与「不走非我方联盟半区」一致；
 > 蓝队为中心对称（`y > 0`），同样一致。
 >
 > ⚠️ 例外：`HypParams.startPoseRed = (-41.3, 55)` 与 `StopPoseRed = (0, 24)` 落在 `y > 0`，
@@ -723,12 +803,13 @@ STOP
 ```
 CYCLE   → AutoCycleAction / ContinuousRouteAction（队列空闲即投递下一周期）
 T-3s    → actionRunner.clear() + ParkInZoneAction
-PARKING → ParkInZoneAction
+PARKING → 炮台回正（turret.update(0, 31.25°, 53.4°, 0, 0, false, false)）+ ParkInZoneAction
 STOP
 ```
 
 - `CYCLE` 状态下：动作队列空闲且未在脱困时，立即 `actionRunner.add(new 周期Action(...))`；
 - T-3s：`actionRunner.clear()` 中断正在执行的周期，投递 `ParkInZoneAction`，状态切到 `PARKING`；
+- `PARKING` 进入时先做**炮台回正**：yaw 回到车头方向（0 rad）、两炮至最低收纳仰角、飞轮停转、扳机释放；
 - `PARKING` 完成 → `STOP`。
 
 ### 构造与关键参数

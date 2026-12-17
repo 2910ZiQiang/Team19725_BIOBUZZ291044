@@ -10,6 +10,7 @@ import BaseView, {
 } from '@/components/views/BaseView';
 import { drawChart } from '@/flywheel/chart';
 import type { ChartStyle } from '@/flywheel/chart';
+import { useCalibrationMode, useCalibrationShot } from '@/flywheel/calibration';
 import {
   CURRENT_COLOR,
   LIVE_WINDOW_MS,
@@ -22,6 +23,8 @@ import type { FlywheelSide } from '@/flywheel/types';
 import { useLatestValues } from '@/flywheel/useLatestValues';
 import { useSessionState } from '@/flywheel/useSession';
 import { colors, ThemeConsumer } from '@/hooks/useTheme';
+
+import FlywheelCalibrationBody from './FlywheelCalibrationBody';
 
 /** fixed window of the two live graphs (ms) */
 export const FLYWHEEL_WINDOW_MS = LIVE_WINDOW_MS;
@@ -60,6 +63,8 @@ function FlywheelLiveChart({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const latest = useLatestValues(side);
   const session = useSessionState();
+  const [calibrating, setCalibrating] = useCalibrationMode();
+  const shot = useCalibrationShot();
 
   const style = useMemo<ChartStyle>(
     () => ({
@@ -118,6 +123,10 @@ function FlywheelLiveChart({
   }, [side, style]);
 
   useEffect(() => {
+    if (calibrating) {
+      // 标定模式不画曲线：省掉订阅与每帧重绘
+      return;
+    }
     let frame = 0;
     const schedule = () => {
       if (frame !== 0) {
@@ -136,7 +145,7 @@ function FlywheelLiveChart({
         window.cancelAnimationFrame(frame);
       }
     };
-  }, [draw]);
+  }, [calibrating, draw]);
 
   return (
     <BaseView className="flex flex-col overflow-auto" isUnlocked={isUnlocked}>
@@ -145,14 +154,30 @@ function FlywheelLiveChart({
           {SIDE_LABEL[side]} 目标/当前（1s 窗口）
         </BaseViewHeading>
         <BaseViewIcons>
-          <span className="pr-1 text-sm">
-            目标 {formatVelocity(latest.target)} · 当前 {formatVelocity(latest.current)}
-          </span>
+          {calibrating ? null : (
+            <span className="pr-1 text-sm">
+              目标 {formatVelocity(latest.target)} · 当前{' '}
+              {formatVelocity(latest.current)}
+            </span>
+          )}
+          <label className="flex items-center pr-2 text-xs">
+            <input
+              type="checkbox"
+              className="mr-1"
+              checked={calibrating}
+              onChange={(event) => setCalibrating(event.target.checked)}
+            />
+            标定
+          </label>
         </BaseViewIcons>
       </div>
       <div className="px-4 pb-1 text-xs opacity-60">{session.label}</div>
       <BaseViewBody className="h-full">
-        <AutoFitCanvas ref={canvasRef} onResize={draw} />
+        {calibrating ? (
+          <FlywheelCalibrationBody side={side} shot={shot} />
+        ) : (
+          <AutoFitCanvas ref={canvasRef} onResize={draw} />
+        )}
       </BaseViewBody>
     </BaseView>
   );
@@ -166,6 +191,10 @@ function FlywheelLiveChart({
  * robot disconnects. A frame whose flywheel caption was skipped is never
  * plotted: the curve keeps its last real value (or breaks across a long hole)
  * instead of diving to zero.
+ *
+ * A checkbox in the heading switches the card into 标定模式: the graph is
+ * replaced by the three numbers of the newest `AimModelCalibrationSimple` shot
+ * (pitch= / vTgt= / range=). The switch is per card and is not persisted.
  */
 function FlywheelVelocityView(props: FlywheelVelocityViewProps) {
   return (

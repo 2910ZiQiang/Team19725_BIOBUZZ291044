@@ -14,6 +14,24 @@ export const BAND_COLOR = '#94a3b8';
 export const VMIN_COLOR = '#f87171';
 export const SPAN_COLOR = 'rgba(251, 146, 60, 0.12)';
 
+/**
+ * 掉速补偿触发线（事件卡 / duty 卡上的红色纵向虚线）。颜色比掉速带的红更纯，
+ * 是为了和每个球各自的 `BALL_COLORS` 区分开：线说的是「机器人在这里动作」，
+ * 色带说的才是「这一球」。
+ */
+export const TRIGGER_COLOR = '#e5484d';
+export const TRIGGER_ALPHA = 0.85;
+/** 图例里的名字（与 hover 提示同一措辞）。 */
+export const TRIGGER_LABEL = '补偿触发';
+
+/**
+ * 标定特化卡（`AimModelCalibrationSimple` 的最后一发摘要）三个数字的配色。
+ * 三个都取调色板里已有的颜色，只求一眼能把「仰角 / 速度 / 距离」分开。
+ */
+export const CALIB_PITCH_COLOR = '#a78bfa';
+export const CALIB_VTGT_COLOR = TARGET_COLOR;
+export const CALIB_RANGE_COLOR = '#34d399';
+
 /** Duty (motor power) and its decomposition, drawn in the drop duty zoom. */
 export const DUTY_COLOR_LIGHT = '#334155';
 export const DUTY_COLOR_DARK = '#e2e8f0';
@@ -110,6 +128,16 @@ export const FLAT_DUTY_KEYS = {
 
 /** Telemetry captions that tell which flywheel a bench OpMode drives. */
 export const FLAT_SIDE_HINT_KEYS = ['flywheel side', 'paramsSet'];
+
+/**
+ * 掉速次数计数器（FTC_Format.md §9.5，只在 `Shooter.telemetryDetailed` 打开时才发）。
+ * 每触发一次掉速补偿 +1，是机器人端的状态机真值；大飞轮目前固定 MODE1、
+ * 不发这些键，所以 big 侧实际总是抓不到，代码按「通道缺失」静默退化。
+ */
+export const DROP_EVENTS_KEYS: Record<FlywheelSide, string[]> = {
+  big: ['shooterBig drop events'],
+  small: ['shooterSmall drop events'],
+};
 
 // ---------------------------------------------------------------------------
 // Event detection thresholds -- mirrors tools/tuning/analyze_launch_events.py

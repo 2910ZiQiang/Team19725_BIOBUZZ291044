@@ -226,6 +226,27 @@ public class InertiaEstimator {
      */
     public double betaMax = 0.45;
 
+    /**
+     * 库仑型摩擦加速度项 γ 的下限 (tick/s²)，物理上应 &gt;= 0。
+     *
+     * <p>γ 是静摩擦 + 齿槽转矩 + 预紧折算出来的常数减速度，它只能阻碍转动，
+     * 不可能凭空给飞轮加速。等价形式是前馈常数 {@code kS = γ/(G·V) >= 0}
+     * —— 也就是「零转速时需要的占空比不能是负的」。
+     *
+     * <p>为什么光有 β 约束不够（2026-12-08 small 加配重日志 08_00_44）：
+     * 那条日志只有一段起转段、七个挤在 200 tick/s 里的档位，求解器给出
+     * {@code G=78.9, a1=0.725}（β=0.379 合法、R²=0.9992 很漂亮），可代回
+     * 稳态方程 {@code γ = G·V·u_ss − a1·ω_ss} 之后，七个档位全是 −411 ~ −472。
+     * 少了这条约束，求解器就停在一个「β 合法、γ 非法」的点上，因为它在
+     * 爬升段拟合得更好看。代价是 a1 偏大 1.5~1.8 倍，{@code ki = kp/tau_p}
+     * 跟着偏大 62%（kp 只依赖 G，所以只差 8%）。
+     *
+     * <p>会不会误伤正确解：把历史四份日志的离线真值代进同一不等式
+     * {@code a1/G <= V·u/w}，余量分别是 +5.6% / +9.2% / +4.6% / +9.7%，
+     * 全部通过。所以这条约束挡的是非法解，不是好解。
+     */
+    public double gammaMin = 0.0;
+
     /** 最近一次物理路线用到的 a1 (诊断用)，解失败时覆盖为最后一次尝试值 */
     public double physicsA1 = Double.NaN;
 
@@ -1204,6 +1225,8 @@ public class InertiaEstimator {
         fromCoastPair = false;
         fromPhysics = false;
         betaOut = Double.NaN;
+        gammaGateUsed = false;
+        physicsGamma = Double.NaN;
         pairCountOut = 0;
         groupCount = 0;
         groupIqrFrac = Double.NaN;
@@ -1303,6 +1326,21 @@ public class InertiaEstimator {
         this.kd = G * ssVr / a1;
         this.gamma = G * (ssVr * ssUr) - a1 * ssWr;
         this.omegaInf = (G * ssVr - this.gamma) / a1;
+
+        // ---- 收口自洽检查：库仑摩擦项不能是负的 ----
+        // 物理路线的扫描里已经加了这条约束（见 solvePhysicsPath），但另外两条
+        // 路线（等长配对、两点比值的 2×2）没加。这里是最后一道闸：
+        // γ 只会阻碍转动，算出负值说明这组 (G, a1) 与稳态工作点对不上，
+        // 继续用它会把 J 和 ki 一起带偏（2026-12-08 日志实测：γ=−411~−472 时
+        // a1 偏大 1.5~1.8 倍，ki 跟着偏大 62%）。
+        // 没有稳态点（等长配对且未采到稳态）时 γ 是 NaN，此时无从判断，放行。
+        if (!Double.isNaN(this.gamma) && this.gamma < gammaMin) {
+            reject(String.format(Locale.US,
+                    "解与稳态点不自洽: γ=%.1f < %.0f (G=%.1f a1=%.3f, 稳态 w=%.1f u=%.4f V=%.2f)",
+                    this.gamma, gammaMin, G, a1, ssWr, ssUr, ssVr));
+            return false;
+        }
+
         this.jRel = gRef / G;
         this.jAbs = q * q * (ke / resistance) / G;
         this.r2 = r2v;
@@ -1602,16 +1640,25 @@ public class InertiaEstimator {
     private boolean haveRatioFlag = false;
 
     /**
-     * 物理路线：带 {@code β = a1 − G·ke ∈ [0, betaMax]} 约束的一维扫描。
+     * 物理路线：带 {@code β = a1 − G·ke ∈ [0, betaMax]} 与 {@code γ >= gammaMin}
+     * 两条约束的一维扫描。
      *
      * <p>为什么需要它：单段轨迹里 {@code Sx} 与 {@code Sy} 近似共线，2×2 的
      * 正规方程条件数极差，解会沿脊线乱跑。实测 small_2016 解出
      * {@code β = 1.296}（真值 2.52 → 43.7% 误差），物理上不可能 ——
      * 纯机械阻尼不可能大到 a1 的一倍还多。
      *
-     * <p>做法不是换目标函数，而是把「β 必须物理可容许」当约束加进去：沿 a1 扫描，
+     * <p>做法不是换目标函数，而是把「解必须物理可容许」当约束加进去：沿 a1 扫描，
      * 每个 a1 用一维最小二乘闭式定出 G（固定 a1 时模型对 G 是线性的，不存在退化），
-     * 再按 β 筛。这样既不改变拟合良度，又能把退化解剔掉。
+     * 再按 β 与 γ 筛。这样既不改变拟合良度，又能把退化解剔掉。
+     *
+     * <p>只约束 β 是不够的：β 只管「阻尼不能太大」，管不了「常数项不能是负的」。
+     * 2026-12-08 的 small 加配重日志里，{@code G=78.9, a1=0.725} 的 β=0.379 完全
+     * 合法、R²=0.9992 也很漂亮，可七个档位代回稳态方程全是 γ=−411~−472。
+     * 补上 γ 约束后这类解就进不来了（见 {@link #gammaMin}）。
+     *
+     * <p>γ 的约束要有稳态点才有意义（{@code γ = G·V·u_ss − a1·ω_ss} 用的是稳态
+     * 工作点）。没有稳态点时退化成只有 β 一条约束 —— 那种情况下界本来就无从谈起。
      */
     private boolean solvePhysicsPath() {
         physN = 0;
@@ -1624,12 +1671,35 @@ public class InertiaEstimator {
             return false;
         }
 
+        // γ 约束需要参考稳态工作点；拿不到就只按 β 筛（并在诊断里标明）
+        double rW = Double.NaN, rU = Double.NaN, rV = Double.NaN;
+        int rs = -1;
+        for (int s = segCount - 1; s >= 0; s--) {
+            int si = findSession(segTargetVal[s], false);
+            if (si >= 0 && sesValid[si]) { rs = si; break; }
+        }
+        if (rs < 0) {
+            for (int i = 0; i < SES_N; i++) {
+                if (sesValid[i]) { rs = i; break; }
+            }
+        }
+        if (rs >= 0) {
+            rW = sesWm[rs];
+            rU = sesUm[rs];
+            rV = sesVm[rs];
+        }
+        boolean gammaGate = !Double.isNaN(rW) && rW > 1.0 && rV > 1.0 && !Double.isNaN(rU);
+
         double bestSse = Double.MAX_VALUE;
         double bestG = Double.NaN, bestA1 = Double.NaN;
         double sst = 0;
         for (int i = 0; i < winCount; i++) sst += winWt[i] * winDw[i] * winDw[i];
 
         int nAccept = 0;
+        int nBetaOnly = 0;
+        boolean sawBetaOk = false;
+        double lastBetaOkG = Double.NaN, lastBetaOkA1 = Double.NaN;
+        double bestGamma = Double.NaN, bestBeta = Double.NaN;
         for (double aTry = 0.30; aTry <= 3.001; aTry += 0.005) {
             // 固定 a1 时 dw + a1·Sy = G·Sx，对 G 是线性的，一维最小二乘
             double num = 0, den = 0;
@@ -1643,25 +1713,62 @@ public class InertiaEstimator {
             if (!(gTry > 0) || gTry < 5.0 || gTry > 5000.0) continue;
             double beta = aTry - gTry * ke;
             if (!(beta >= 0.0) || beta > betaMax) continue;
-            nAccept++;
-
+            sawBetaOk = true;
+            nBetaOnly++;
             double sse = 0;
             for (int i = 0; i < winCount; i++) {
                 double e = winDw[i] - (gTry * winSx[i] - aTry * winSy[i]);
                 sse += winWt[i] * e * e;
             }
             if (sse < bestSse) {
+                lastBetaOkG = gTry;
+                lastBetaOkA1 = aTry;
+            }
+            // 第二条约束：库仑摩擦项不能是负的（物理上它只会阻碍转动）
+            double gamTry = Double.NaN;
+            if (gammaGate) {
+                gamTry = gTry * (rV * rU) - aTry * rW;
+                if (!(gamTry >= gammaMin)) continue;
+            }
+            nAccept++;
+
+            if (sse < bestSse) {
                 bestSse = sse;
                 bestG = gTry;
                 bestA1 = aTry;
+                bestGamma = gamTry;
+                bestBeta = beta;
             }
         }
 
         if (nAccept == 0) {
-            reject(String.format(Locale.US,
-                    "物理路线: 无 β∈[0,%.2f] 的可容许解 (ke=%.5f)", betaMax, ke));
+            if (gammaGate && nBetaOnly > 0) {
+                // 记下「只按 β 筛时本来会被选中的那个解」，方便现场判断卡在哪条约束
+                betaOut = Double.isNaN(lastBetaOkG)
+                        ? Double.NaN : (lastBetaOkA1 - lastBetaOkG * ke);
+                double gamAt = Double.isNaN(lastBetaOkG)
+                        ? Double.NaN : lastBetaOkG * (rV * rU) - lastBetaOkA1 * rW;
+                reject(String.format(Locale.US,
+                        "物理路线: 无 γ>=%.0f 的可容许解 (β 可行 %d 点, "
+                                + "最优点 G=%.1f a1=%.3f 得 γ=%.1f；"
+                                + "稳态点 w=%.1f u=%.4f V=%.2f)",
+                        gammaMin, nBetaOnly, lastBetaOkG, lastBetaOkA1, gamAt, rW, rU, rV));
+            } else if (gammaGate) {
+                reject(String.format(Locale.US,
+                        "物理路线: 无 β∈[0,%.2f] 且 γ>=%.0f 的可容许解 (ke=%.5f)",
+                        betaMax, gammaMin, ke));
+            } else {
+                reject(String.format(Locale.US,
+                        "物理路线: 无 β∈[0,%.2f] 的可容许解 (ke=%.5f, 无稳态点故未加 γ 约束)",
+                        betaMax, ke));
+            }
             return false;
         }
+        if (!gammaGate) {
+            bestGamma = Double.NaN;
+        }
+        gammaGateUsed = gammaGate;
+        physicsGamma = bestGamma;
 
         physG = bestG;
         physA1 = bestA1;
@@ -1681,6 +1788,12 @@ public class InertiaEstimator {
 
     private int physN = 0;
     private double physG = Double.NaN, physA1 = Double.NaN, physR2 = 0, physCos = 1;
+
+    /** 上次物理路线是否真的加上了 γ 约束（没有稳态点时加不了，为 false） */
+    public boolean gammaGateUsed = false;
+
+    /** 上次物理路线选中解的 γ (tick/s²)，无稳态点时为 NaN */
+    public double physicsGamma = Double.NaN;
 
     /**
      * 分组统计：每 {@link #groupWinCount} 个相邻窗口解一次，取中位，用 IQR 当质量门。
@@ -1993,9 +2106,12 @@ public class InertiaEstimator {
                     segCount, okCount, rejectCount, lastReject);
         }
         return String.format(Locale.US,
-                "J=%.3e kgm2 (x%.2f)  G=%.1f  a1=%.3f  tau_p=%.3f s  Kd=%.0f  R2=%.4f  conf=%.2f%s%s",
+                "J=%.3e kgm2 (x%.2f)  G=%.1f  a1=%.3f  tau_p=%.3f s  Kd=%.0f  R2=%.4f  conf=%.2f  "
+                        + "beta=%.3f  gamma=%.1f%s%s%s",
                 jAbs, jRel, gainG, a1, tauP, kd, r2, confidence,
+                betaOut, gamma,
                 fromCoastPair ? "  [coast-pair]" : (fromPhysics ? "  [physics]" : ""),
+                fromPhysics && gammaGateUsed ? "  [gamma-gated]" : "",
                 fromSpinUp ? "  [spin-up]" : "");
     }
 }

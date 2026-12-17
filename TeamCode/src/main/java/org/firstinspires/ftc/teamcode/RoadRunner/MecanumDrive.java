@@ -78,11 +78,13 @@ public final class MecanumDrive {
                 RevHubOrientationOnRobot.UsbFacingDirection.BACKWARD;
 
         // 驱动模型参数
+        //TODO:再测一遍
         public double inPerTick = 0.001999;
         public double lateralInPerTick = inPerTick;
         public double trackWidthTicks = 5769.302607716144;
 
         // 电机前馈参数（tick 单位）
+        //TODO:再测一遍
         public double kS = 1.1492249729462065;
         public double kV = 0.0003562855020852027;
         public double kA = 0.00007;
@@ -103,6 +105,7 @@ public final class MecanumDrive {
         public double maxAngAccel = Math.PI;
 
         // 路径控制器增益
+        //TODO:数据有问题，可能集体偏小
         public double axialGain = 20;
         public double lateralGain = 10;
         public double headingGain = 15;

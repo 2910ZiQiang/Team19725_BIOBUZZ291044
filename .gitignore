@@ -137,3 +137,24 @@ __pycache__/
 /_flywheel/
 /_dbg*.py
 /_recon*.py
+
+# 2026-12-07£º·ÉÂÖ»Ø·Å½»¸¶Îï£¨44 MB PNG/PDF£©½ö±£Áô±¾µØ£¬²»Èë¿â
+/flywheel-replay/
+
+/doc/figs_rewrite/
+/tools/tuning/plot_rewrite_note.py
+/tools/tuning/plot_onepage_strip.py
+/doc/figs_labeled
+/tools/tuning/label_figs.py
+
+/doc/_crop1.png
+/doc/aim_check.png
+/dashboard-client/truth-triggers.json
+
+# 2026-12-09ï¼šå¼¹é“è¡¥å›¾ï¼ˆä»°è§’/å°„ç¨‹ã€å°„é€Ÿ/å°„ç¨‹ï¼‰ä¸ºæœ¬åœ°ç”Ÿæˆç‰©
+/doc/figs_ballistic/
+/tools/tuning/plot_ballistic.py
+
+# 2026-12-09: reverse-engineered SDK sources / scratch probes stay local
+/.tmp/
+/_notes_extract/

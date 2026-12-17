@@ -1,5 +1,7 @@
 package org.firstinspires.ftc.teamcode.Auto.AutoRoutine;
 
+import org.firstinspires.ftc.teamcode.utility.ApproachPreloadAction;
+
 import com.acmerobotics.dashboard.FtcDashboard;
 import com.acmerobotics.dashboard.config.Config;
 import com.acmerobotics.dashboard.telemetry.MultipleTelemetry;
@@ -14,6 +16,7 @@ import org.firstinspires.ftc.teamcode.Auto.AutoFullFeatured.AutoActions.GoToStop
 import org.firstinspires.ftc.teamcode.Controllers.Chassis.Chassis;
 import org.firstinspires.ftc.teamcode.Controllers.Sweeper.Sweeper;
 import org.firstinspires.ftc.teamcode.Controllers.Turret.Turret;
+import org.firstinspires.ftc.teamcode.Parameter.AutoParams;
 import org.firstinspires.ftc.teamcode.Parameter.HypParams;
 import org.firstinspires.ftc.teamcode.Parameter.TeamColor;
 import org.firstinspires.ftc.teamcode.Processors.RobotPosition.RobotPosition;
@@ -84,7 +87,8 @@ public class AutoBlueTakeGroundball extends LinearOpMode {
     private MecanumDrive drive;
     private Chassis chassis;
     private Sweeper sweeper;
-    private Turret turret;
+    private Turret turretBig;
+    private Turret turretSmall;
 
     /** 队伍颜色（蓝方） */
     private final TeamColor teamColor = TeamColor.BLUE;
@@ -102,6 +106,8 @@ public class AutoBlueTakeGroundball extends LinearOpMode {
     private RoutineState currentState = RoutineState.START_SHOOT;
     private int shotsFired = 0;
     private boolean parkScheduled = false;
+    /** 是否正在执行禁区脱困（脱困期间不投递常规动作） */
+    private boolean zoneEscapeActive = false;
     /** 当前轮次：1 → 取球点 1，2 → 取球点 2 */
     private int round = 1;
 
@@ -110,10 +116,11 @@ public class AutoBlueTakeGroundball extends LinearOpMode {
         telemetry = new MultipleTelemetry(telemetry, FtcDashboard.getInstance().getTelemetry());
 
         actionRunner = new ActionRunner();
-        chassis = new Chassis(hardwareMap, teamColor, actionRunner, telemetry, startPose);
+        chassis = new Chassis(hardwareMap, teamColor, actionRunner, telemetry, startPose, false, true);
         drive = RobotPosition.getInstance().getDrive();
         sweeper = new Sweeper(hardwareMap, telemetry);
-        turret = new Turret(hardwareMap, telemetry);
+        turretBig = new Turret(hardwareMap, telemetry, Turret.Side.BIG);
+        turretSmall = new Turret(hardwareMap, telemetry, Turret.Side.SMALL);
 
         telemetry.addData("Status", "Initialized");
         telemetry.addData("Team", teamColor);
@@ -131,6 +138,9 @@ public class AutoBlueTakeGroundball extends LinearOpMode {
             telemetry.update();
         }
         waitForStart();
+
+        // 开局融合定位复位：MT1 视觉均值重设位姿（无有效观测则退回已知起点位姿），
+        // 之后的开局自动发射才会在正确位姿上瞄准、计算仰角与射速。
         final boolean startShoot = AutoStartOptions.startShoot();
 
         RobotStateStore.clear();
@@ -147,12 +157,29 @@ public class AutoBlueTakeGroundball extends LinearOpMode {
                 startParking();
             }
 
-            if (!actionRunner.isBusy()) {
+            // ===== 盟友活动区（我方禁止活动区）守卫：闯入即中断当前动作并脱困 =====
+            Pose2d guardPose = RobotPosition.getInstance().getPose2d();
+            AutoParams.AllyZone conflict = parkScheduled || !AutoParams.useAllyZones
+                    ? null
+                    : AutoParams.firstConflictingZone(teamColor, guardPose, matchMs);
+            if (conflict != null && !zoneEscapeActive) {
+                zoneEscapeActive = true;
+                turretBig.stop();
+                turretSmall.stop();
+                sweeper.setStop();
+                sweeper.update();
+                actionRunner.clear();
+                actionRunner.add(new GoToStopPose(teamColor, drive, AutoParams.nearestSafePose(teamColor, guardPose, matchMs),
+                        RoutineRoutes.outerLaneVia(teamColor, guardPose, AutoParams.nearestSafePose(teamColor, guardPose, matchMs))));
+            } else if (conflict == null) {
+                zoneEscapeActive = false;
+            }
+            if (!actionRunner.isBusy() && !zoneEscapeActive) {
                 switch (currentState) {
                     case START_SHOOT:
                         if (startShoot && shotsFired < START_SHOTS) {
-                            actionRunner.add(new AutoAimAction(drive, turret));
-                            shotsFired++;
+                            actionRunner.add(AutoAimAction.opening(drive, turretBig, turretSmall, sweeper));
+                            shotsFired = START_SHOTS;
                         } else {
                             currentState = RoutineState.TO_EAT;
                         }
@@ -160,7 +187,7 @@ public class AutoBlueTakeGroundball extends LinearOpMode {
 
                     case TO_EAT:
                         actionRunner.add(new RoutineMoveAction(teamColor,
-                                fixedEatPose(round == 1 ? HypParams.EatPoint1 : HypParams.EatPoint2),
+                                fixedEatPose(round == 1 ? HypParams.EatPoint1Blue : HypParams.EatPoint2Blue),
                                 sweeper));
                         currentState = RoutineState.EATING;
                         break;
@@ -172,7 +199,7 @@ public class AutoBlueTakeGroundball extends LinearOpMode {
 
                     case AIM:
                         sweeper.raiseShovelIfNotUp();  // 到达发射位置后升起铲子（已升起则不改变）
-                        actionRunner.add(new AutoAimAction(drive, turret));
+                        actionRunner.add(new AutoAimAction(drive, turretBig, turretSmall, sweeper));
                         if (round == 1) {
                             round = 2;
                             currentState = RoutineState.TO_EAT;
@@ -198,7 +225,7 @@ public class AutoBlueTakeGroundball extends LinearOpMode {
                         Pose2d shootPose = toFirst
                                 ? fixedShootPose(HypParams.ShootFirstAreaBlue)
                                 : fixedShootPose(HypParams.ShootSecondAreaBlue);
-                        actionRunner.add(new RoutineMoveAction(teamColor, shootPose, null));
+                        actionRunner.add(new ApproachPreloadAction(new RoutineMoveAction(teamColor, shootPose, null), turretBig, turretSmall, shootPose));
                         currentState = RoutineState.AIM;
                         break;
 
@@ -216,12 +243,15 @@ public class AutoBlueTakeGroundball extends LinearOpMode {
                         break;
 
                     case SWEEPING:
-                        actionRunner.add(new SweepMoveAction(groundSweepEnd, sweeper));
+                        actionRunner.add(new SweepMoveAction(teamColor, groundSweepEnd, sweeper));
                         currentState = RoutineState.PARKING;
                         break;
 
                     case PARKING:
                         sweeper.raiseShovelIfNotUp();  // 两次循环结束后升起铲子（已升起则不改变）
+                        // 停靠阶段炮台回正：yaw 朝车头 (0 rad)、两炮最低收纳仰角、飞轮停、扳机关
+                        turretBig.updateStow();
+                        turretSmall.updateStow();
                         if (!parkScheduled) {
                             startParking();
                         } else {
@@ -237,6 +267,15 @@ public class AutoBlueTakeGroundball extends LinearOpMode {
 
             actionRunner.update();
 
+            // 停靠阶段炮台复位：停靠一旦调度，每帧都把炮台压回收纳姿态。
+            // 只在 PARKING 状态里下发一帧是无效的——停靠行驶全程炮台会保持瞄准位姿，
+            // 而最后一帧的回正又会立刻被收尾的 turretBig/turretSmall.stop() / 循环退出吞掉
+            // （yaw 是位置闭环，功率一归零就停在原处，只有舵机俯仰会被保持）。
+            if (parkScheduled) {
+                turretBig.updateStow();
+                turretSmall.updateStow();
+            }
+
             Pose2d pose = RobotPosition.getInstance().getPose2d();
             telemetry.addData("State", currentState);
             telemetry.addData("Start Shoot", startShoot);
@@ -245,7 +284,8 @@ public class AutoBlueTakeGroundball extends LinearOpMode {
             telemetry.addData("x", pose.position.x);
             telemetry.addData("y", pose.position.y);
             telemetry.addData("heading(deg)", Math.toDegrees(pose.heading.toDouble()));
-            turret.setTelemetry();
+            turretBig.setTelemetry();
+            turretSmall.setTelemetry();
             telemetry.update();
         }
 
@@ -253,7 +293,8 @@ public class AutoBlueTakeGroundball extends LinearOpMode {
 
         sweeper.setStop();
         sweeper.update();
-        turret.stop();
+        turretBig.stop();
+        turretSmall.stop();
         chassis.stop();
         chassis.update(0, 0, 0);
     }
@@ -297,8 +338,12 @@ public class AutoBlueTakeGroundball extends LinearOpMode {
 
     /** 清空动作队列并前往固定停靠位姿（只执行一次）。 */
     private void startParking() {
+        turretBig.stop();
+        turretSmall.stop();
+        sweeper.setStop();
+        sweeper.update();
         actionRunner.clear();
-        actionRunner.add(new GoToStopPose(drive, stopPose));
+        actionRunner.add(new GoToStopPose(teamColor, drive, stopPose, RoutineRoutes.outerLaneVia(teamColor, RobotPosition.getInstance().getPose2d(), stopPose)));
         parkScheduled = true;
         currentState = RoutineState.PARKING;
     }

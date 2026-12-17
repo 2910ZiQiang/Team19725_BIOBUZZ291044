@@ -83,7 +83,8 @@ public class AutoBlueChassisAimViaHive extends LinearOpMode {
     private MecanumDrive drive;
     private Chassis chassis;
     private Sweeper sweeper;
-    private Turret turret;
+    private Turret turretBig;
+    private Turret turretSmall;
 
     /** 队伍颜色（蓝方，Limelight pipeline 1） */
     private final TeamColor teamColor = TeamColor.BLUE;
@@ -122,10 +123,11 @@ public class AutoBlueChassisAimViaHive extends LinearOpMode {
         actionRunner = new ActionRunner();
 
         // 初始化底盘与定位：Chassis 内部完成 RobotPosition 初始化（含 Limelight + 自适应 EKF）
-        chassis = new Chassis(hardwareMap, teamColor, actionRunner, telemetry, startPose);
+        chassis = new Chassis(hardwareMap, teamColor, actionRunner, telemetry, startPose, false, true);
         drive = RobotPosition.getInstance().getDrive();
         sweeper = new Sweeper(hardwareMap, telemetry);
-        turret = new Turret(hardwareMap, telemetry);
+        turretBig = new Turret(hardwareMap, telemetry, Turret.Side.BIG);
+        turretSmall = new Turret(hardwareMap, telemetry, Turret.Side.SMALL);
 
         telemetry.addData("Status", "Initialized");
         telemetry.addData("Team", teamColor);
@@ -143,6 +145,9 @@ public class AutoBlueChassisAimViaHive extends LinearOpMode {
             telemetry.update();
         }
         waitForStart();
+
+        // 开局融合定位复位：MT1 视觉均值重设位姿（无有效观测则退回已知起点位姿），
+        // 之后的开局自动发射才会在正确位姿上瞄准、计算仰角与射速。
         final boolean startShoot = AutoStartOptions.startShoot();
 
         // ===== 自动阶段开始：清空上一局遗留状态 =====
@@ -171,9 +176,12 @@ public class AutoBlueChassisAimViaHive extends LinearOpMode {
                     : AutoParams.firstConflictingZone(teamColor, pose, matchMs);
             if (conflict != null && !zoneEscapeActive) {
                 zoneEscapeActive = true;
+                turretBig.stop();
+                turretSmall.stop();
+                sweeper.setStop();
+                sweeper.update();
                 actionRunner.clear();
-                actionRunner.add(new GoToStopPose(
-                        drive, AutoParams.nearestSafePose(teamColor, pose, matchMs)));
+                actionRunner.add(new GoToStopPose(teamColor, drive, AutoParams.nearestSafePose(teamColor, pose, matchMs)));
             } else if (conflict == null) {
                 zoneEscapeActive = false;
             }
@@ -183,8 +191,8 @@ public class AutoBlueChassisAimViaHive extends LinearOpMode {
                 switch (currentState) {
                     case START_SHOOT:
                         if (startShoot && shotsFired < START_SHOTS) {
-                            actionRunner.add(new AutoTurretAimShootWithChassisAction(drive, turret));
-                            shotsFired++;
+                            actionRunner.add(AutoTurretAimShootWithChassisAction.opening(drive, turretBig, turretSmall, sweeper));
+                            shotsFired = START_SHOTS;
                         } else {
                             currentState = AutoState.TO_EAT_POINT;
                         }
@@ -204,7 +212,8 @@ public class AutoBlueChassisAimViaHive extends LinearOpMode {
                         sweeper.raiseShovelIfNotUp();  // 前往发射区域途中升起铲子（已升起则不改变）
                         if (cyclesDone >= 1 && secondCycleFirstArea()) {
                             actionRunner.add(new GoToShootAreaAction(
-                                    teamColor, GoToShootAreaAction.FIRST, currentGoal()));
+                                    teamColor, GoToShootAreaAction.FIRST, currentGoal(), false,
+                                    turretBig, turretSmall));
                         } else {
                             actionRunner.add(new GoToNearestShootAreaViaHiveAction(teamColor, currentGoal()));
                         }
@@ -214,7 +223,7 @@ public class AutoBlueChassisAimViaHive extends LinearOpMode {
                     case AIM_SHOOT:
                         sweeper.raiseShovelIfNotUp();  // 到达发射位置后升起铲子（已升起则不改变）
                         // 到达发射区后先检查抬升侧：不在抬升侧则改去另一发射区域再瞄准发射
-                        actionRunner.add(new LiftedSideAimShootAction(teamColor, drive, turret, true, true));
+                        actionRunner.add(new LiftedSideAimShootAction(teamColor, drive, turretBig, turretSmall, sweeper, true, true));
                         currentState = AutoState.CYCLE_END;
                         break;
 
@@ -229,6 +238,9 @@ public class AutoBlueChassisAimViaHive extends LinearOpMode {
 
                     case PARKING:
                         sweeper.raiseShovelIfNotUp();  // 两次循环结束后升起铲子（已升起则不改变）
+                        // 停靠阶段炮台回正：yaw 朝车头 (0 rad)、两炮最低收纳仰角、飞轮停、扳机关
+                        turretBig.updateStow();
+                        turretSmall.updateStow();
                         currentState = AutoState.STOP;
                         break;
 
@@ -239,6 +251,15 @@ public class AutoBlueChassisAimViaHive extends LinearOpMode {
             }
 
             actionRunner.update();
+
+            // 停靠阶段炮台复位：停靠一旦调度，每帧都把炮台压回收纳姿态。
+            // 只在 PARKING 状态里下发一帧是无效的——停靠行驶全程炮台会保持瞄准位姿，
+            // 而最后一帧的回正又会立刻被收尾的 turret.stop() / 循环退出吞掉
+            // （yaw 是位置闭环，功率一归零就停在原处，只有舵机俯仰会被保持）。
+            if (parkScheduled) {
+                turretBig.updateStow();
+                turretSmall.updateStow();
+            }
 
             telemetry.addData("State", currentState);
             telemetry.addData("Shots fired", shotsFired + "/" + START_SHOTS);
@@ -251,7 +272,8 @@ public class AutoBlueChassisAimViaHive extends LinearOpMode {
             telemetry.addData("x", pose.position.x);
             telemetry.addData("y", pose.position.y);
             telemetry.addData("heading(deg)", Math.toDegrees(pose.heading.toDouble()));
-            turret.setTelemetry();
+            turretBig.setTelemetry();
+            turretSmall.setTelemetry();
             telemetry.update();
         }
 
@@ -261,7 +283,8 @@ public class AutoBlueChassisAimViaHive extends LinearOpMode {
         // 确保底盘、集球器与炮台停稳
         sweeper.setStop();
         sweeper.update();
-        turret.stop();
+        turretBig.stop();
+        turretSmall.stop();
         chassis.stop();
         chassis.update(0, 0, 0);
     }
@@ -273,6 +296,10 @@ public class AutoBlueChassisAimViaHive extends LinearOpMode {
 
     /** 清空动作队列并投递自适应停靠（只执行一次）。 */
     private void startParking(ElapsedTime matchTime) {
+        turretBig.stop();
+        turretSmall.stop();
+        sweeper.setStop();
+        sweeper.update();
         actionRunner.clear();
         actionRunner.add(new ParkInZoneAction(drive, teamColor, matchTime,
                 HypParams.AUTONOMOUS_DURATION_MS,

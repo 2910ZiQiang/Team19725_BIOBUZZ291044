@@ -9,6 +9,7 @@ import com.qualcomm.robotcore.hardware.Servo;
 
  import org.firstinspires.ftc.robotcore.external.Telemetry;
  import org.firstinspires.ftc.teamcode.Processors.RobotPosition.RobotPosition;
+ import org.firstinspires.ftc.teamcode.Processors.Sensors.VoltageGate;
  import org.firstinspires.ftc.teamcode.RoadRunner.MecanumDrive;
  import org.firstinspires.ftc.teamcode.utility.ActionRunner;
  import org.firstinspires.ftc.teamcode.Parameter.HypParams;
@@ -20,6 +21,7 @@ todo：
    有头时，左摇杆前后控制车与球门连线上的前进后退，左摇杆左右控制底盘绕球门旋转（始终指向球门）
    无头时，左摇杆前后控制沿场地的前后平移，左摇杆左右控制沿场地的左右平移，但始终指向球门。
  */
+//todo: 限制车的最大功率，只在电压足够且按下GP1.leftstick时解除
 @Config
 public class Chassis {
 
@@ -61,6 +63,24 @@ public class Chassis {
     /** 瞄准模式角速度指令上限 (rad/s)，防止过冲 */
     public static double aimMaxOmega = Math.PI;
 
+    /** 受限时底盘指令系数的默认值（先取小，上车按实车手感再放大） */
+    private static final double DEFAULT_LIMITED_POWER_SCALE = 0.4;
+
+    /** 受限时的底盘指令系数，Dashboard 可调；作用在速度指令上，不下调电机功率 */
+    public static double LimitedPowerScale = DEFAULT_LIMITED_POWER_SCALE;
+
+    /** 电压闸门：仅 TeleOp 构造时创建；自动 / 标定不限制功率（null = 不限制） */
+    private final VoltageGate voltageGate;
+
+    /** 本帧是否请求解除功率限制（决策层登记，update 消费后清零） */
+    private boolean boostRequested;
+
+    /** 最近一帧的功率系数，供遥测读取（只在 update 内刷新） */
+    private double lastPowerScale = 1.0;
+
+    /** 最近一帧是否解除限速，供遥测读取（只在 update 内刷新） */
+    private boolean lastBoost;
+
     private final TeamColor teamColor;
 
     public Chassis(HardwareMap hardwareMap, TeamColor teamColor, ActionRunner actionRunner, Telemetry telemetry, boolean isTeleOp) {
@@ -79,13 +99,28 @@ public class Chassis {
     /** 指定位姿与运行阶段；阶段参数必须在 RobotPosition 创建 MecanumDrive 前设置。 */
     public Chassis(HardwareMap hardwareMap, TeamColor teamColor, ActionRunner actionRunner,
                    Telemetry telemetry, Pose2d startPose, boolean isTeleOp) {
+        this(hardwareMap, teamColor, actionRunner, telemetry, startPose, isTeleOp, false);
+    }
+
+    /**
+     * 指定位姿、运行阶段与定位方式。
+     *
+     * @param pinpointOnly true = 仅用 Pinpoint 里程计定位（不创建 Limelight / 不访问 Hub IMU，
+     *                     不做融合），用于一操练习等场景；false = 原融合定位（Limelight + Pinpoint + EKF）
+     */
+    public Chassis(HardwareMap hardwareMap, TeamColor teamColor, ActionRunner actionRunner,
+                   Telemetry telemetry, Pose2d startPose, boolean isTeleOp, boolean pinpointOnly) {
         this.teamColor = teamColor;
         if (isTeleOp) {
             MecanumDrive.useTeleOpProfile();
         } else {
             MecanumDrive.useAutoProfile();
         }
-        RobotPosition.RobotPositioninit(hardwareMap, startPose, teamColor);
+        if (pinpointOnly) {
+            RobotPosition.RobotPositioninitPinpoint(hardwareMap, startPose, teamColor);
+        } else {
+            RobotPosition.RobotPositioninit(hardwareMap, startPose, teamColor);
+        }
         this.drive = RobotPosition.getInstance().getDrive();
         this.actionRunner = actionRunner;
         this.telemetry = telemetry;
@@ -93,6 +128,9 @@ public class Chassis {
         this.brakeServoR = hardwareMap.get(Servo.class, BRAKE_SERVO_R_NAME);
         // 上电默认抬起刹车，等待上层显式 stop(true) 放下
         applyBrake(false);
+        // 只有 TeleOp 需要功率限制：自动轨迹与标定 OpMode 走同一个构造器时 isTeleOp=false，
+        // 不创建电压闸门，天然不受限，避免调参结果被限速污染
+        this.voltageGate = isTeleOp ? new VoltageGate(hardwareMap) : null;
     }
 
     public void setUseNoHeadMode(boolean useNoHeadMode){
@@ -103,6 +141,55 @@ public class Chassis {
     }
     public boolean getUseNoHeadMode(){
         return useNoHeadMode;
+    }
+
+    /**
+     * 登记本帧"请求解除功率限制"（每帧请求语义，与 {@link #stop()} 同一模式）。
+     * 由决策层（OpMode）按住冲刺键时调用；是否真的解除还要看电压结论，
+     * 两者同时成立才放行，调用后本帧由 {@code update} 消费并清零。
+     *
+     * @param requested true = 本帧请求解除限速
+     */
+    public void setBoostRequested(boolean requested) {
+        this.boostRequested = requested;
+    }
+
+    /**
+     * 解除限速的判定：请求与电压结论必须<b>同时</b>成立（"与"关系）。
+     * 任何一条失效都回到限速，保证保护逻辑朝保守方向失效。
+     */
+    static boolean isBoostAllowed(boolean boostRequested, boolean voltageEnough) {
+        return boostRequested && voltageEnough;
+    }
+
+    /**
+     * @return 受限时的指令系数，钳位到 [0,1]；Dashboard 误填 NaN 时退回默认值，
+     *         避免 NaN 流进 motor.setPower 导致驱动异常
+     */
+    static double limitedScale() {
+        double scale = LimitedPowerScale;
+        if (Double.isNaN(scale)) {
+            return DEFAULT_LIMITED_POWER_SCALE;
+        }
+        return Math.max(0.0, Math.min(1.0, scale));
+    }
+
+    /**
+     * 计算本帧底盘指令系数，并刷新遥测快照。
+     *
+     * <p>电压闸门只在这里推进一次（每帧唯一采样点）；没有闸门（自动 / 标定）时恒为 1.0。
+     * 受限时返回 {@code LimitedPowerScale}，解除时返回 1.0。
+     */
+    private double powerScale() {
+        if (voltageGate == null) {
+            lastPowerScale = 1.0;
+            lastBoost = false;
+            return 1.0;
+        }
+        boolean voltageEnough = voltageGate.update();
+        lastBoost = isBoostAllowed(boostRequested, voltageEnough);
+        lastPowerScale = lastBoost ? 1.0 : limitedScale();
+        return lastPowerScale;
     }
     /**
      * 请求停止底盘（每帧调用）：只登记停止请求，<b>不操作任何硬件</b>。
@@ -143,9 +230,12 @@ public class Chassis {
             // 摇杆 → 底盘速度映射：Ky/Kx 取反以匹配 FTC SDK 手柄惯例（上推为负、右推为正）
             // 官方 SDK: forward = -gamepad1.left_stick_y, strafe = gamepad1.left_stick_x
             // Road Runner: PoseVelocity2d.y 正值 = 向左横移，故 strafe 也需取反
-            double forwardVel = -Ky;
-            double strafeVel = -Kx;
-            double omega = -Komega;
+            // 功率限制乘在"速度指令"上（不是电机功率）：受限时整条指令等比缩小，
+            // 归一化后的实际轮功率随之下降；停止分支不经过这里，保持零速语义
+            double powerScale = powerScale();
+            double forwardVel = -Ky * powerScale;
+            double strafeVel = -Kx * powerScale;
+            double omega = -Komega * powerScale;
             if(useNoHeadMode){
                 // 操作手基础朝向：BLUE 面向 -pi/2 (y-为前), RED 面向 pi/2 (y+为前)
                 double driverHeading = (teamColor == TeamColor.RED) ? Math.PI / 2 : -Math.PI / 2;
@@ -168,6 +258,8 @@ public class Chassis {
             drive.setDrivePowers(new PoseVelocity2d(new Vector2d(0, 0), 0));
         }
         applyBrake(brake);
+        // 每帧请求语义：消费后清零，松手（或本帧没登记）自然回到限速
+        boostRequested = false;
     }
 
     /** 同时下发左右刹车舵机：true = 放下刹车，false = 抬起 */
@@ -203,10 +295,12 @@ public class Chassis {
         lastKx = Kx;
         lastKy = Ky;
         if(!stopped && !actionRunner.isBusy()){
-            double forwardVel = -Ky;
-            double strafeVel = -Kx;
-            // 右摇杆失效：角速度由"始终指向目标"的航向环给出
-            double omega = aimOmega(targetPose);
+            double powerScale = powerScale();
+            double forwardVel = -Ky * powerScale;
+            double strafeVel = -Kx * powerScale;
+            // 右摇杆失效：角速度由"始终指向目标"的航向环给出；
+            // 瞄准期同样受功率闸门约束，避免自动转向绕过限速
+            double omega = aimOmega(targetPose) * powerScale;
             if(useNoHeadMode){
                 // 无头：摇杆输入在操作手/场地坐标系中，旋转到机器人坐标系
                 double driverHeading = (teamColor == TeamColor.RED) ? Math.PI / 2 : -Math.PI / 2;
@@ -226,6 +320,8 @@ public class Chassis {
             drive.setDrivePowers(new PoseVelocity2d(new Vector2d(0, 0), 0));
         }
         applyBrake(brake);
+        // 每帧请求语义：消费后清零，松手（或本帧没登记）自然回到限速
+        boostRequested = false;
     }
 
     /**
@@ -268,6 +364,12 @@ public class Chassis {
         telemetry.addData("lbP",drive.leftBack.getPower());
         telemetry.addData("rbP",drive.rightBack.getPower());
         */
+        // 功率限制现场调试：电压、当前系数、是否解除（都读 update 内缓存的快照，不重采样）
+        if (voltageGate != null) {
+            telemetry.addData("Battery V", "%.2f", voltageGate.getVoltage());
+            telemetry.addData("Power scale", lastPowerScale);
+            telemetry.addData("Boost", lastBoost);
+        }
         telemetry.addData("Vx",RobotPosition.getInstance().getVx());
         telemetry.addData("Vy",RobotPosition.getInstance().getVy());
         telemetry.addData("Omega",Math.toDegrees(RobotPosition.getInstance().getOmega()));

@@ -62,7 +62,8 @@ public class AutoRedContinuous extends LinearOpMode {
     private MecanumDrive drive;
     private Chassis chassis;
     private Sweeper sweeper;
-    private Turret turret;
+    private Turret turretBig;
+    private Turret turretSmall;
 
     private final TeamColor teamColor = TeamColor.RED;
     private final Pose2d startPose = HypParams.startPoseRed;
@@ -99,10 +100,11 @@ public class AutoRedContinuous extends LinearOpMode {
         telemetry = new MultipleTelemetry(telemetry, FtcDashboard.getInstance().getTelemetry());
 
         actionRunner = new ActionRunner();
-        chassis = new Chassis(hardwareMap, teamColor, actionRunner, telemetry, startPose);
+        chassis = new Chassis(hardwareMap, teamColor, actionRunner, telemetry, startPose, false, true);
         drive = RobotPosition.getInstance().getDrive();
         sweeper = new Sweeper(hardwareMap, telemetry);
-        turret = new Turret(hardwareMap, telemetry);
+        turretBig = new Turret(hardwareMap, telemetry, Turret.Side.BIG);
+        turretSmall = new Turret(hardwareMap, telemetry, Turret.Side.SMALL);
 
         telemetry.addData("Status", "Initialized");
         telemetry.addData("Team", teamColor);
@@ -121,6 +123,9 @@ public class AutoRedContinuous extends LinearOpMode {
             telemetry.update();
         }
         waitForStart();
+
+        // 开局融合定位复位：MT1 视觉均值重设位姿（无有效观测则退回已知起点位姿），
+        // 之后的开局自动发射才会在正确位姿上瞄准、计算仰角与射速。
         final boolean startShoot = AutoStartOptions.startShoot();
 
         RobotStateStore.clear();
@@ -130,14 +135,10 @@ public class AutoRedContinuous extends LinearOpMode {
         // 首个周期：单条轨迹完成取球+吃球+移动+瞄准发射
         // ===== 开局先发射 START_SHOTS 发（waitForStart 期间可用 gamepad1.X 关闭）=====
         if (startShoot) {
-            List<Action> startShotActions = new ArrayList<>();
-            for (int i = 0; i < START_SHOTS; i++) {
-                startShotActions.add(new AutoAimAction(drive, turret));
-            }
-            actionRunner.add(new SequentialAction(startShotActions));
+            actionRunner.add(AutoAimAction.opening(drive, turretBig, turretSmall, sweeper));
         }
 
-        actionRunner.add(new ContinuousRouteAction(teamColor, sweeper, turret, currentGoal()));
+        actionRunner.add(new ContinuousRouteAction(teamColor, sweeper, turretBig, turretSmall, currentGoal()));
 
         while (opModeIsActive() && currentState != AutoState.STOP) {
             RobotPosition.getInstance().update();
@@ -147,6 +148,10 @@ public class AutoRedContinuous extends LinearOpMode {
 
             // T-3s 转入自适应停靠
             if (!parkScheduled && remainingMs <= HypParams.PARK_TIME_THRESHOLD_MS) {
+                turretBig.stop();
+                turretSmall.stop();
+                sweeper.setStop();
+                sweeper.update();
                 actionRunner.clear();
                 actionRunner.add(new ParkInZoneAction(drive, teamColor, matchTime,
                         HypParams.AUTONOMOUS_DURATION_MS,
@@ -162,9 +167,12 @@ public class AutoRedContinuous extends LinearOpMode {
                     : AutoParams.firstConflictingZone(teamColor, pose, matchMs);
             if (conflict != null && !zoneEscapeActive) {
                 zoneEscapeActive = true;
+                turretBig.stop();
+                turretSmall.stop();
+                sweeper.setStop();
+                sweeper.update();
                 actionRunner.clear();
-                actionRunner.add(new GoToStopPose(
-                        drive, AutoParams.nearestSafePose(teamColor, pose, matchMs)));
+                actionRunner.add(new GoToStopPose(teamColor, drive, AutoParams.nearestSafePose(teamColor, pose, matchMs)));
             } else if (conflict == null) {
                 zoneEscapeActive = false;
             }
@@ -190,11 +198,14 @@ public class AutoRedContinuous extends LinearOpMode {
                         }
                         int targetArea = toFirst ? GoToShootAreaAction.FIRST : GoToShootAreaAction.SECOND;
                         actionRunner.add(new ContinuousRouteAction(
-                                teamColor, sweeper, turret, currentGoal(), targetArea));
+                                teamColor, sweeper, turretBig, turretSmall, currentGoal(), targetArea));
                         cycleCount++;
                         break;
                     case PARKING:
                         sweeper.raiseShovelIfNotUp();  // 两次循环结束后升起铲子（已升起则不改变）
+                        // 停靠阶段炮台回正：yaw 朝车头 (0 rad)、两炮最低收纳仰角、飞轮停、扳机关
+                        turretBig.updateStow();
+                        turretSmall.updateStow();
                         currentState = AutoState.STOP;
                         break;
                     default:
@@ -204,6 +215,15 @@ public class AutoRedContinuous extends LinearOpMode {
 
             actionRunner.update();
 
+            // 停靠阶段炮台复位：停靠一旦调度，每帧都把炮台压回收纳姿态。
+            // 只在 PARKING 状态里下发一帧是无效的——停靠行驶全程炮台会保持瞄准位姿，
+            // 而最后一帧的回正又会立刻被收尾的 turret.stop() / 循环退出吞掉
+            // （yaw 是位置闭环，功率一归零就停在原处，只有舵机俯仰会被保持）。
+            if (parkScheduled) {
+                turretBig.updateStow();
+                turretSmall.updateStow();
+            }
+
             telemetry.addData("State", currentState);
             telemetry.addData("Remaining(ms)", remainingMs);
             telemetry.addData("Active Zones", AutoParams.activeZoneNames(teamColor, matchMs));
@@ -212,14 +232,16 @@ public class AutoRedContinuous extends LinearOpMode {
             telemetry.addData("x", pose.position.x);
             telemetry.addData("y", pose.position.y);
             telemetry.addData("heading(deg)", Math.toDegrees(pose.heading.toDouble()));
-            turret.setTelemetry();
+            turretBig.setTelemetry();
+            turretSmall.setTelemetry();
             telemetry.update();
         }
 
         RobotStateStore.savePose(RobotPosition.getInstance().getPose2d());
         sweeper.setStop();
         sweeper.update();
-        turret.stop();
+        turretBig.stop();
+        turretSmall.stop();
         chassis.stop();
     }
 }

@@ -26,3 +26,4 @@ yarn-error.log*
 
 # local temp dir used to work around the Windows esbuild TMP permission issue
 /.tmp/
+/.tmpbuild/

@@ -71,6 +71,25 @@ import static org.firstinspires.ftc.teamcode.utility.Time.seconds;
  * 出现时，误差门在带内不起作用，EMA 会正常跟下去——那已经是电池真没电的工况，本来就该跟。
  * 不要为了这种场景把滞回/超时/重播种三套时序搬回来。
  *
+ * <p><b>掉速应对模式（可选，2026-12 按用户要求增补）</b>：{@link #mode} 默认
+ * {@link DropMode#MODE1_ORIGINAL}，此时本类行为与上面控制律<b>逐位一致</b>，一行额外分支都不走。
+ * 选中其它模式后才会启用「掉速检测状态机」，对发射瞬间的掉速做额外动作：
+ * <ol>
+ *   <li>{@link DropMode#MODE2_LOCK_DUTY}：判定掉速后把占空比锁定为 {@link #dropLockDuty}，
+ *       持续 {@link #dropLockHoldSec} 秒；期间再次掉速会把计时刷回整段。</li>
+ *   <li>{@link DropMode#MODE3_BOOST_TARGET}：判定掉速后把目标转速抬 {@link #dropBoostAmount}，
+ *       转速回到掉速前目标附近（误差 ≤ {@link #boostReleaseFrac}·eBand）后撤掉抬升。</li>
+ *   <li>{@link DropMode#MODE4_KP_SCHEDULE}：判定掉速后用 {@link #kpAccel}，
+ *       误差进到回速带（≤ {@link #recoverFrac}·eBand）后换 {@link #kpDecel}，回速完成后恢复 {@link #kp}。</li>
+ * </ol>
+ * <b>与「取舍记录」的关系</b>：2026-11-06 删掉的是<b>默认常开、不做任何动作</b>的 inDrop 状态机；
+ * 这里是一组<b>默认全关</b>、每个模式都带明确机械动作的可选开关，由上层（{@code Controllers.Turret.Shooter}）
+ * 按发射器实例显式开启，属于用户显式要求的增补，不是把旧状态机换个名字加回来。
+ * 掉速判据同样不复用「固定误差门限冻结积分」那套，而是按 Dashboard 飞轮事件卡片的语义实现：
+ * <b>误差超过 {@link #dropMinDepth} 立即算一次掉速</b>，回速过程中误差自最近低点回升
+ * 超过 {@link #dropReviveDepth}（速度再次下降）判为下一颗球造成的二次掉速。
+ * 到位判据（{@link #isSettled()}）始终按<b>原始目标</b>计算，模式三抬高目标不影响「可发射」判断。
+ *
  * <p><b>量纲</b>：所有增益单位均为「占空比」，所以本类不直接读写硬件，调用方负责把
  * {@code DcMotorEx#getVelocity()} 的 tick/s 与 {@code VoltageSensor#getVoltage()} 的 V 传进来。
  *
@@ -169,6 +188,72 @@ public class FlywheelCalculator {
      */
     public double busHandoffSec;
 
+    // ==================== 掉速应对模式（可选，默认全关） ====================
+
+    /**
+     * 掉速应对模式枚举。
+     *
+     * <p>FTC Dashboard 的 config 卡片会把 enum 渲染成下拉框（{@code EnumInput}），
+     * 所以上层只要把它暴露成 {@code public static} 字段就能在线切换。
+     * 标注 {@code @Deprecated} 的常量会从下拉框里隐藏，这里用来标记不再使用的旧模式（当前无）。
+     */
+    public enum DropMode {
+        /** 模式一：原算法，逐位不变。（默认） */
+        MODE1_ORIGINAL,
+        /** 模式二：判定掉速后把占空比锁定为 {@link #dropLockDuty}，持续 {@link #dropLockHoldSec} 秒。 */
+        MODE2_LOCK_DUTY,
+        /** 模式三：判定掉速后把目标转速抬 {@link #dropBoostAmount}，回速后撤销。 */
+        MODE3_BOOST_TARGET,
+        /** 模式四：判定掉速后改用 {@link #kpAccel}，进入回速带后改用 {@link #kpDecel}，回速后恢复 {@link #kp}。 */
+        MODE4_KP_SCHEDULE
+    }
+
+    /** 当前模式（默认模式一 = 原算法） */
+    public DropMode mode = DropMode.MODE1_ORIGINAL;
+
+    /**
+     * 掉速判定门槛 (tick/s)：{@code 目标 − 当前 > dropMinDepth} 立即算一次掉速。
+     *
+     * <p>对应 Dashboard 飞轮事件卡片的 {@code DROP_MIN_DEPTH = 80}。这是<b>单帧</b>判据，
+     * 不做「连续 N 帧」确认，也不延后帧数再回算——掉速必须当帧就触发动作。
+     */
+    public double dropMinDepth;
+
+    /**
+     * 二次掉速判据 (tick/s)：掉速期内，误差自最近低点<b>回升</b>超过本值（也就是转速再次下降、
+     * 回速曲线上出现向下拐点）即判为下一颗球造成的又一次掉速。
+     *
+     * <p>对应 Dashboard 掉速分链规则里「回速拐点」的语义。取 0 或负数则退化为「误差一直变大才算同一次掉速」。
+     * 多球连发时每一次拐点都会重新触发一次模式动作（不设不应期）。
+     */
+    public double dropReviveDepth;
+
+    /**
+     * 布防门槛 (tick/s)：误差先进到本值以内（或进到 eBand 以内，取大者）才允许判定掉速。
+     *
+     * <p>对应 Dashboard 的 {@code SEGMENT_ARM_ABS = 60}。没有这一道，起转与换目标
+     * （瞄准距离一变，目标就跳 20 tick/s 以上）都会被当成掉速，模式二/三/四会在还没起转完时
+     * 就乱动作。布防只在误差真的到过目标附近之后才放行。
+     */
+    public double dropArmAbs;
+
+    /** 模式二：掉速后锁定的占空比 (0~1) */
+    public double dropLockDuty;
+    /** 模式二：锁定持续时长 (s)；掉速期内再次判定掉速会把计时刷回整段 */
+    public double dropLockHoldSec;
+
+    /** 模式三：掉速后目标转速抬升量 (tick/s) */
+    public double dropBoostAmount;
+    /** 模式三：抬升撤销判据——转速回到「掉速前目标」附近，误差 ≤ 本值×eBand 时撤销 */
+    public double boostReleaseFrac;
+
+    /** 模式四：掉速期间的加速比例增益 (占空比/(tick/s)) */
+    public double kpAccel;
+    /** 模式四：进入回速带后的减速比例增益 (占空比/(tick/s)) */
+    public double kpDecel;
+    /** 模式四：回速带边界（倍 eBand）：误差 ≤ 本值×eBand 即换用 {@link #kpDecel} */
+    public double recoverFrac;
+
     // ==================== 运行时状态 ====================
 
     /** 最近一次输出的占空比 */
@@ -224,6 +309,56 @@ public class FlywheelCalculator {
 
     /** 是否已完成首帧初始化（首帧直接用实测值播种，避免滤波器从 0 爬升） */
     private boolean initialized = false;
+
+    // ---- 掉速检测状态机（仅在 mode ≠ MODE1_ORIGINAL 时推进） ----
+
+    /** 掉速阶段：未掉速 */
+    private static final int DROP_IDLE = 0;
+    /** 掉速阶段：误差仍在变大（速度还在往下掉） */
+    private static final int DROP_FALLING = 1;
+    /** 掉速阶段：误差已自峰顶回落（正在回速），仍在等「完全回速」 */
+    private static final int DROP_RECOVERING = 2;
+
+    /** 模式四的 kp 档位：跟随 {@link #kp} */
+    private static final int KP_NORMAL = 0;
+    /** 模式四的 kp 档位：掉速中的加速段，用 {@link #kpAccel} */
+    private static final int KP_ACCEL = 1;
+    /** 模式四的 kp 档位：回速带内，用 {@link #kpDecel} */
+    private static final int KP_DECEL = 2;
+
+    /** 当前掉速阶段（{@link #DROP_IDLE} / {@link #DROP_FALLING} / {@link #DROP_RECOVERING}） */
+    private int dropPhase = DROP_IDLE;
+    /** 本帧是否<b>新</b>判定出一次掉速（单帧脉冲，各模式据此触发动作） */
+    private boolean dropTriggered = false;
+    /** 用<b>原始目标</b>（不含模式三抬升）算出的误差 ω*−ω (tick/s)，掉速判据专用 */
+    private double dropErr = 0;
+    /** 本次掉速的误差峰（速度谷底）(tick/s) */
+    private double dropPeakErr = 0;
+    /** 自峰顶以来见过的最小误差 (tick/s)，用于识别「回速拐点」 */
+    private double dropLowErr = 0;
+    /** 最近一次掉速的跌幅 (tick/s)，供遥测 */
+    private double dropDepth = 0;
+    /** 累计判定出的掉速次数（含多球连发的每一次），供遥测 */
+    private int dropEventCount = 0;
+    /** 模式三：目标抬升是否处于锁存状态 */
+    private boolean boostOn = false;
+    /** 模式四：当前 kp 档位 */
+    private int kpStage = KP_NORMAL;
+    /** 模式二：锁占空比剩余时长 (s) */
+    private double dropLockRemainSec = 0;
+    /** 本帧实际使用的比例增益（模式四会切换，供遥测） */
+    private double kpUsed = 0;
+    /** 模式二：本帧是否处于「锁定占空比」状态 */
+    private boolean lockDutyActive = false;
+    /** 上一帧的模式，用于检测 Dashboard 在线切换并清空状态机（防止旧模式的动作残留） */
+    private DropMode lastMode = DropMode.MODE1_ORIGINAL;
+    /**
+     * 是否已布防：误差先进过目标附近（≤ {@link #dropArmAbs} 或 eBand）才允许判定掉速。
+     *
+     * <p>没有这道闸，起转与换目标都会被判成掉速——换目标时目标跳 20 tick/s 以上，
+     * 误差一开始就远超 {@link #dropMinDepth}。
+     */
+    private boolean dropArmed = false;
 
     /** dt 异常（首帧、长时间停顿、时钟回退）时使用的标称循环周期 (s) */
     public static final double DEFAULT_DT = 0.02;
@@ -282,24 +417,51 @@ public class FlywheelCalculator {
             lastTargetVel = targetVel;
             iFrozenT = 0.0;
             settleCnt = 0;
+            resetDropState(); // 换目标 = 换工况，掉速状态机从头再来（Dashboard 同款规则）
         }
 
-        // ---- 误差与稳态误差带 ----
-        errorRaw = targetVel - currentVel;
-        eBand = bandFor(targetVel);
+        // ---- 掉速应对模式：推进状态机，得到本帧实际使用的控制目标与 kp ----
+        // 模式一（默认）完全跳过：不读任何模式字段，逐位等价于原算法。
+        double ctrlTarget = targetVel;
+        if (mode != lastMode) {
+            resetDropState();   // Dashboard 在线切换模式：清干净，避免旧模式动作残留一帧
+            lastMode = mode;
+        }
+        if (mode != DropMode.MODE1_ORIGINAL) {
+            updateDropState(targetVel, currentVel, dt);
+            if (boostOn) {
+                ctrlTarget = targetVel + dropBoostAmount; // 模式三：抬高控制目标
+            }
+        } else {
+            dropTriggered = false;
+        }
+        double kpEff = kp;
+        if (kpStage == KP_ACCEL) {
+            kpEff = kpAccel;
+        } else if (kpStage == KP_DECEL) {
+            kpEff = kpDecel;
+        }
+        kpUsed = kpEff;
 
-        // ---- 不维护掉速态 ----
+        // ---- 误差与稳态误差带 ----
+        // 控制误差用 ctrlTarget（模式三抬升后），到位判据仍用原始 targetVel（见下方）
+        errorRaw = ctrlTarget - currentVel;
+        eBand = bandFor(ctrlTarget);
+
+        // ---- 不维护掉速态（模式一） ----
         // 第 4 代在此做 inDrop 滞回（进 3·eBand、出 eBand），用来冻结积分与母线电压采样。
         // 该状态机已删除（2026-11-06，见类注释「取舍记录」第 4 条）：实测 inDrop 时间占比 6.3%，
         // 模型里删掉后跌深/回带时间/过冲基本不变。它对电压采样的冻结作用保留了下来，但不需要
         // 状态——updateBusVoltage 直接用 |e| ≥ eBand 判断「不在稳态」，效果与原状态机等效。
         // 这里只剩「带外冻结积分 + iFreezeTimeoutSec 兜底」，没有任何额外状态。
+        // 2026-12：可选的掉速应对模式（mode ≠ MODE1）用的是上面 updateDropState 那套
+        // 「单帧跌幅判据 + 回速拐点」，与此处被删的滞回状态机无关，且默认关闭。
 
         // ---- 速度滤波：τ 由原始误差调度（不能用滤波后的误差，否则会自反馈滞回） ----
         tauVUsed = tauForError(Math.abs(errorRaw));
         double alpha = dt / (tauVUsed + dt);
         velocityFilt += alpha * (currentVel - velocityFilt);
-        errorFilt = targetVel - velocityFilt;
+        errorFilt = ctrlTarget - velocityFilt;
 
         // ---- 母线电压低通（EMA；带外暂停吸收，见 updateBusVoltage）+ 归一化系数 ----
         updateBusVoltage(vBus, dt);
@@ -316,22 +478,23 @@ public class FlywheelCalculator {
 
         // ---- 前馈（静摩擦 + 稳态）：只有这两项乘电压归一化系数 ----
         // sgn(ω*)：ω*=0 时为 0，避免停转指令下静摩擦前馈把飞轮推转
-        double ffSign = targetVel > 0 ? 1.0 : (targetVel < 0 ? -1.0 : 0.0);
+        // 前馈跟随 ctrlTarget：模式三抬高目标时前馈一起抬，否则「只抬 P 不抬 FF」等于换个方式加比例
+        double ffSign = ctrlTarget > 0 ? 1.0 : (ctrlTarget < 0 ? -1.0 : 0.0);
         lastKSTerm = vScale * kS * ffSign;
-        lastFFTerm = vScale * kff * targetVel;
+        lastFFTerm = vScale * kff * ctrlTarget;
 
-        // ---- 比例 ----
-        lastPTerm = kp * errorFilt;
+        // ---- 比例（kpEff：模式四按档位切换，其余模式恒等于 kp） ----
+        lastPTerm = kpEff * errorFilt;
 
         // ---- 积分：只在稳态误差带内累加；停机清零；带外冻结（超时强制清零） ----
         // 门限必须是相对量 eBand。SimpleShooter 换成固定 iZone=120 tick/s：1700 目标下两者等效
         // （eBand=40 的 3 倍），但 600 目标下等于把积分准入从 40 放宽到 120（3 倍），
         // 模型里 0→600 过冲 +4.5→+11.0、0→1000 +1.8→+10.5 tick/s。不要这么改。
-        integralActive = targetVel != 0 && Math.abs(errorRaw) < eBand;
+        integralActive = ctrlTarget != 0 && Math.abs(errorRaw) < eBand;
         if (integralActive) {
             integral += errorFilt * dt;
             iFrozenT = 0.0;
-        } else if (targetVel == 0) {
+        } else if (ctrlTarget == 0) {
             integral = 0.0;
             iFrozenT = 0.0;
         } else {
@@ -364,10 +527,26 @@ public class FlywheelCalculator {
         if (out < dutyMin) {
             out = dutyMin;
         }
+
+        // ---- 模式二：掉速锁占空比（覆盖闭环输出） ----
+        // 掉速时闭环本来也在饱和，锁定值通常 ≥ 闭环输出；这条分支实际是在「把占空比钉住」，
+        // 不让它在电压跌落/误差变化下抖动。再次判掉速时 updateDropState 已把计时刷回整段。
+        if (lockDutyActive) {
+            out = dropLockDuty;
+            if (out > dutyMax) {
+                out = dutyMax;
+            } else if (out < dutyMin) {
+                out = dutyMin;
+            }
+        }
         duty = out;
 
         // ---- 到位判据：连续 settleFrames 帧误差在带内 ----
-        boolean nearBand = targetVel != 0 && Math.abs(errorRaw) <= eBand;
+        // 始终按原始目标判定：模式三把控制目标抬高 50 后，电机可能仍「差 50 没追上」，
+        // 但按用户要求（按原目标）此时已经可以发射了。
+        double settleErr = targetVel - currentVel;
+        double settleBand = bandFor(targetVel);
+        boolean nearBand = targetVel != 0 && Math.abs(settleErr) <= settleBand;
         if (nearBand) {
             if (settleCnt < settleFrames) {
                 settleCnt++;
@@ -376,7 +555,186 @@ public class FlywheelCalculator {
             settleCnt = 0;
         }
 
+        // 模式状态机的「本帧」脉冲只在当前帧有效（updateDropState 开头会清零，这里不再重复）
+
         return out;
+    }
+
+    // ==================== 掉速应对状态机 ====================
+
+    /**
+     * 推进掉速检测状态机，并在本帧需要时设置各模式的动作（{@link #dropTriggered}）。
+     *
+     * <p><b>判据（对应 Dashboard 飞轮事件卡片）</b>：
+     * <ol>
+     *   <li><b>掉速触发</b>：原始误差 {@code ω*−ω > dropMinDepth}（默认 80 tick/s）。
+     *       单帧即触发，不要求连续 N 帧、不延后帧数回算——掉速必须当帧就动作。</li>
+     *   <li><b>掉速峰（速度谷底）</b>：触发后继续跟踪误差的局部极大值，
+     *       误差一旦转头回落（速度开始回升）就进入回速段。</li>
+     *   <li><b>二次掉速（多球）</b>：回速段里误差自最近低点<b>回升</b>超过
+     *       {@link #dropReviveDepth}，且回升后重新超过 {@link #dropMinDepth}
+     *       ——即回速曲线上出现向下拐点，判为下一颗球造成的又一次掉速，重新触发一遍动作。
+     *       <b>不设不应期</b>：短时间内连发三颗球就触发三次。</li>
+     *   <li><b>完全回速</b>：误差回到稳态误差带 {@code eBand} 以内，状态机回 {@link #DROP_IDLE}。</li>
+     * </ol>
+     *
+     * <p>注意判据全部基于<b>原始目标</b>的误差（{@link #dropErr}），与模式三抬升后的控制目标无关，
+     * 否则抬升会把自己「喂」成新的掉速。
+     *
+     * @param targetVel  原始目标转速 (tick/s)
+     * @param currentVel 当前转速 (tick/s)
+     * @param dt         本帧周期 (s)
+     */
+    private void updateDropState(double targetVel, double currentVel, double dt) {
+        dropTriggered = false;
+        dropErr = targetVel - currentVel;
+
+        // 停机：清空状态机（停车期间没有「掉速」概念）
+        if (targetVel == 0) {
+            resetDropState();
+            return;
+        }
+
+        // ---- 布防（对应 Dashboard 的 SEGMENT_ARM_ABS）----
+        // 只有「先到过目标附近」才承认后面的误差是掉速。否则起转/换目标时误差从一开始就
+        // 远超 dropMinDepth（瞄准距离一变，目标就抬 20 tick/s 以上），会被误判成掉速。
+        if (!dropArmed) {
+            double armBand = Math.max(dropArmAbs, eBandForDrop());
+            if (Math.abs(dropErr) <= armBand) {
+                dropArmed = true;
+            }
+            return;
+        }
+
+        if (dropErr > dropMinDepth) {
+            switch (dropPhase) {
+                case DROP_IDLE:
+                    triggerDrop();
+                    break;
+                case DROP_RECOVERING:
+                    // 回速拐点：误差自低点回升够多，且重新超过最小跌幅 → 下一颗球
+                    if (dropErr > dropLowErr + dropReviveDepth && dropErr > dropMinDepth) {
+                        triggerDrop();
+                    } else if (dropErr < dropLowErr) {
+                        dropLowErr = dropErr;
+                    }
+                    break;
+                default: // DROP_FALLING：还在往下掉（或刚开始回），只更新峰与低点
+                    if (dropErr > dropPeakErr) {
+                        dropPeakErr = dropErr;
+                        dropLowErr = dropErr;
+                        dropDepth = dropErr;
+                    } else if (dropErr < dropLowErr) {
+                        dropLowErr = dropErr;
+                    }
+                    break;
+            }
+        } else if (dropPhase != DROP_IDLE) {
+            // 误差已经不大：要么还在往下掉但还没到门槛，要么已经在回速
+            if (dropErr > dropPeakErr) {
+                dropPeakErr = dropErr;
+                dropDepth = dropErr;
+            }
+            if (dropErr < dropLowErr) {
+                dropLowErr = dropErr;
+            }
+        }
+
+        // 峰后误差回落 = 开始回速（速度在回升）
+        if (dropPhase == DROP_FALLING && dropErr < dropPeakErr) {
+            dropPhase = DROP_RECOVERING;
+        }
+
+        // 各模式的阶段迁移
+        switch (mode) {
+            case MODE2_LOCK_DUTY:
+                if (lockDutyActive) {
+                    dropLockRemainSec -= dt;
+                    if (dropLockRemainSec <= 0) {
+                        // dropLockHoldSec ≤ 0 也走这条：时长用完即刻解锁，不会永远钉住
+                        dropLockRemainSec = 0;
+                        lockDutyActive = false;
+                    }
+                }
+                break;
+            case MODE3_BOOST_TARGET:
+                // 转速已回到掉速前目标附近 → 撤掉抬升
+                if (boostOn && dropErr <= boostReleaseFrac * eBandForDrop()) {
+                    boostOn = false;
+                }
+                break;
+            case MODE4_KP_SCHEDULE:
+                // 进入回速带才换减速 kp。两个条件缺一不可：
+                //   ① 必须已经过了谷底（DROP_RECOVERING）——否则「跌幅刚过 dropMinDepth、
+                //      但误差仍在 3 倍带内」的瞬间会立刻跳到减速档，加速档一帧都用不上；
+                //   ② 误差落入 recoverFrac×eBand。所以 recoverFrac 必须让
+                //      recoverFrac×eBand > dropMinDepth，加速档才有实际行程（见参数注释）。
+                if (kpStage == KP_ACCEL
+                        && dropPhase == DROP_RECOVERING
+                        && dropErr <= recoverFrac * eBandForDrop()) {
+                    kpStage = KP_DECEL; // 换减速 kp，压住回速末端的冲劲
+                }
+                break;
+            default:
+                break;
+        }
+
+        // 完全回速：状态机复位，模式四恢复原 kp（模式二/三的动作各自按自己的条件退出）
+        if (dropPhase != DROP_IDLE && dropErr <= eBandForDrop()) {
+            dropPhase = DROP_IDLE;
+            kpStage = KP_NORMAL;
+        }
+    }
+
+    /** 判定出一次掉速：记峰、计数，并按当前模式触发动作（模式二/三/四各有不同的「反应」） */
+    private void triggerDrop() {
+        dropPhase = DROP_FALLING;
+        dropPeakErr = dropErr;
+        dropLowErr = dropErr;
+        dropDepth = dropErr;
+        dropTriggered = true;
+        dropEventCount++;
+
+        switch (mode) {
+            case MODE2_LOCK_DUTY:
+                // 锁占空比；重复掉速把计时刷回整段（用户要求：模式 2 刷新锁定时长）
+                lockDutyActive = true;
+                dropLockRemainSec = dropLockHoldSec;
+                break;
+            case MODE3_BOOST_TARGET:
+                boostOn = true; // 立即抬高目标
+                break;
+            case MODE4_KP_SCHEDULE:
+                kpStage = KP_ACCEL; // 立即换加速 kp
+                break;
+            default:
+                break;
+        }
+    }
+
+    /**
+     * 掉速判据用的误差带。
+     *
+     * <p>用<b>原始目标</b>算，与 {@link #eBand}（可能基于模式三抬升后的目标）区分开：
+     * 否则抬升目标会把误差带一并放大，回速判据跟着漂。
+     */
+    private double eBandForDrop() {
+        return bandFor(lastTargetVel);
+    }
+
+    /** 清空掉速状态机（换目标 / 停机 / 复位时调用） */
+    private void resetDropState() {
+        dropPhase = DROP_IDLE;
+        dropTriggered = false;
+        dropErr = 0;
+        dropPeakErr = 0;
+        dropLowErr = 0;
+        dropDepth = 0;
+        boostOn = false;
+        kpStage = KP_NORMAL;
+        lockDutyActive = false;
+        dropLockRemainSec = 0;
+        dropArmed = false; // 换目标/切模式后必须重新布防，否则新目标的爬升段会被当成掉速
     }
 
     /**
@@ -580,6 +938,9 @@ public class FlywheelCalculator {
         vBusForScale = Double.NaN;
         busHandoffT = 0.0;
         offBandLast = false;
+        resetDropState();
+        lastMode = mode;
+        kpUsed = kp;
         lastTime = seconds();
     }
 
@@ -665,9 +1026,10 @@ public class FlywheelCalculator {
         return vScale;
     }
 
-    // 注：isVoltageFrozen() / isInDrop() 随状态机一并删除（2026-11-06）。
+    // 注：isVoltageFrozen() 随状态机一并删除（2026-11-06）。
     // 调用方遥测列 inDrop / indrop / drop_g4 已同步移除。若 CSV 里还想要这一列，
     // 只能自己按 |e| 判个门限——那就是把已论证过要删的状态机重新加回来，别这么做。
+    // 2026-12：可选掉速应对模式（mode ≠ MODE1）自带状态机，遥测见下方 getDropStateCode()。
 
     /** @return 积分当前是否在累加（false = 冻结或停机） */
     public boolean isIntegralActive() {
@@ -685,5 +1047,71 @@ public class FlywheelCalculator {
      */
     public double getKpQuantization() {
         return kp * quantStep;
+    }
+
+    // ==================== 读取：掉速应对模式 ====================
+
+    /**
+     * @return 掉速阶段编码：0 = 未掉速，1 = 掉速中（速度还在往下掉），2 = 回速中。
+     *         遥测里用这个单列，比三列 boolean 省空间。
+     */
+    public int getDropStateCode() {
+        if (dropPhase == DROP_FALLING) {
+            return 1;
+        }
+        return dropPhase == DROP_RECOVERING ? 2 : 0;
+    }
+
+    /** @return 本帧是否新判定出一次掉速（单帧脉冲，模式动作的触发标记） */
+    public boolean isDropTriggered() {
+        return dropTriggered;
+    }
+
+    /** @return 本次/最近一次掉速的跌幅 (tick/s)：误差峰即速度谷底低于目标的量 */
+    public double getDropDepth() {
+        return dropDepth;
+    }
+
+    /** @return 自上次 reset 以来累计判定出的掉速次数（多球连发每次拐点都计一次） */
+    public int getDropEventCount() {
+        return dropEventCount;
+    }
+
+    /** @return 掉速判据用的原始误差 ω*−ω (tick/s)，与模式三抬升无关 */
+    public double getDropErrorRaw() {
+        return dropErr;
+    }
+
+    /** @return 模式三：目标抬升是否处于锁存状态 */
+    public boolean isBoostOn() {
+        return boostOn;
+    }
+
+    /** @return 模式四：当前 kp 档位编码：0 = kp，1 = kpAccel，2 = kpDecel */
+    public int getKpStage() {
+        return kpStage;
+    }
+
+    /** @return 本帧实际参与比例项计算的 kp（模式四会切换，其余模式恒等于 {@link #kp}） */
+    public double getKpUsed() {
+        return kpUsed;
+    }
+
+    /** @return 模式二：本帧是否正处于「锁定占空比」状态 */
+    public boolean isLockDutyActive() {
+        return lockDutyActive;
+    }
+
+    /** @return 模式二：锁占空比剩余时长 (s) */
+    public double getDropLockRemainSec() {
+        return dropLockRemainSec;
+    }
+
+    /**
+     * @return 本帧是否已布防（误差到过目标附近，掉速判据才开始工作）。
+     *         起转 / 刚换目标时为 {@code false}，此时掉速不会误触发。
+     */
+    public boolean isDropArmed() {
+        return dropArmed;
     }
 }

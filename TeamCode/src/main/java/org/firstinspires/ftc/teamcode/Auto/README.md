@@ -107,9 +107,10 @@ Auto/
 |---|---|
 | **取球点按铲尖** | 仅「移动到取球点」类 Action 用 `chassisHalfLengthIn + shovelDownExtraIn` 反推中心位姿；其余动作仍按 `chassisHalfLengthIn` |
 | **抬铲三时机** | 前往发射区域途中、到达发射位、两次循环结束（`PARKING`）；用 `Sweeper.raiseShovelIfNotUp()`，已抬起则不动 |
+| **停靠炮台回正** | 停靠一旦调度（`parkScheduled`），主循环**每帧**调用 `turret.updateStow()`：yaw 朝车头（0 rad）、两炮压到 `Shooter.*_PARAMS.pitchMax`（机械行程最低）、飞轮停转、扳机关闭。`PARKING` 状态里再下发一次同样的姿态。**不能只发一帧**：平转是位置闭环，随后 `turret.stop()` 会把功率归零，yaw 会停在原处（只有舵机俯仰会保持） |
 | **默认去第二发射区域** | 不再按就近选点；行驶段仍可能因实时球门在路径三等分点改道（全功能版） |
 | **两轮循环** | 取球点 1 → 发射 → 取球点 2 → 发射 → 停靠；`round/cycleCount/cyclesDone` 计数 |
-| **定位** | `RobotPosition`：Pinpoint + Limelight + 自适应 EKF 单例，`update()` 是唯一推进点 |
+| **定位** | 比赛程序：`RobotPosition` 单例（Pinpoint + Limelight + 自适应 EKF），`update()` 是唯一推进点，末尾统一调 `DashboardFieldPublisher.publish()` 发遥测；AutoTestBase：**跳过** `RobotPosition.update()`，直接调 `drive.updatePoseEstimate()` 推进定位器（两种组别的 localizer 注入链完全等价），主循环统一构造 TelemetryPacket 避免双重 send 造成 Dashboard Field 叠加冲突 |
 | **轨迹阶段限制** | 自动初始化调用 `MecanumDrive.useAutoProfile()`，三项为 `60 / -60 / 60`；比赛 TeleOp 初始化调用 `useTeleOpProfile()`，三项为 `80 / -80 / 80`。只影响 Road Runner 轨迹，不改变手动摇杆功率 |
 | **时间保护** | 剩余时间 ≤ `PARK_TIME_THRESHOLD_MS` 立即转入自适应停靠 |
 | **盟友禁区** | `AutoParams.useAllyZones` 开启时，进入冲突区域立即脱困 |

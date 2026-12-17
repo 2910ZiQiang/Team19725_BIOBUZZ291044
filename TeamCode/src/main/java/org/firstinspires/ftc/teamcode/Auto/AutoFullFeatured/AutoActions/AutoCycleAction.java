@@ -1,5 +1,7 @@
 package org.firstinspires.ftc.teamcode.Auto.AutoFullFeatured.AutoActions;
 
+import org.firstinspires.ftc.teamcode.utility.ApproachPreloadAction;
+
 import androidx.annotation.NonNull;
 
 import com.acmerobotics.dashboard.config.Config;
@@ -65,7 +67,8 @@ public class AutoCycleAction implements Action {
     private final Sweeper sweeper;
 
     /** 炮台控制器（用于自动瞄准与发射） */
-    private final Turret turret;
+    private final Turret turretBig;
+    private final Turret turretSmall;
 
     /** 预瞄准的球门目标点（用于发射区域终点航向，与 {@code Chassis} 自动瞄准一致） */
     private final Pose2d goal;
@@ -85,8 +88,9 @@ public class AutoCycleAction implements Action {
      * @param turret    炮台控制器
      * @param goal      预瞄准的单个球门目标点
      */
-    public AutoCycleAction(TeamColor teamColor, Sweeper sweeper, Turret turret, Pose2d goal) {
-        this(teamColor, sweeper, turret, goal, 0);
+    public AutoCycleAction(TeamColor teamColor, Sweeper sweeper, Turret turretBig,
+                           Turret turretSmall, Pose2d goal) {
+        this(teamColor, sweeper, turretBig, turretSmall, goal, 0);
     }
 
     /**
@@ -95,20 +99,21 @@ public class AutoCycleAction implements Action {
      * @param goFirstShootArea true=本周期前往发射区域时改为第一发射区域（对应 targetShootAreaIndex=1）；
      *                         false=走原 otherShootArea 逻辑（对应 targetShootAreaIndex=0）
      */
-    public AutoCycleAction(TeamColor teamColor, Sweeper sweeper, Turret turret, Pose2d goal,
-                           boolean goFirstShootArea) {
-        this(teamColor, sweeper, turret, goal, goFirstShootArea ? 1 : 0);
+    public AutoCycleAction(TeamColor teamColor, Sweeper sweeper, Turret turretBig,
+                           Turret turretSmall, Pose2d goal, boolean goFirstShootArea) {
+        this(teamColor, sweeper, turretBig, turretSmall, goal, goFirstShootArea ? 1 : 0);
     }
 
     /**
      * @param targetShootAreaIndex 0=otherShootArea（按当前位姿自动选另一区域）；
      *                              1={@link GoToShootAreaAction#FIRST}；2={@link GoToShootAreaAction#SECOND}
      */
-    public AutoCycleAction(TeamColor teamColor, Sweeper sweeper, Turret turret, Pose2d goal,
-                           int targetShootAreaIndex) {
+    public AutoCycleAction(TeamColor teamColor, Sweeper sweeper, Turret turretBig,
+                           Turret turretSmall, Pose2d goal, int targetShootAreaIndex) {
         this.teamColor = teamColor;
         this.sweeper = sweeper;
-        this.turret = turret;
+        this.turretBig = turretBig;
+        this.turretSmall = turretSmall;
         this.goal = goal;
         this.targetShootAreaIndex = targetShootAreaIndex;
     }
@@ -151,13 +156,13 @@ public class AutoCycleAction implements Action {
         }
 
         final int finalAreaIndex = effectiveAreaIndex;
-        steps.add(new DeferredAction(() -> new HiveRouteAction(teamColor, true, shootTarget,
-                finalAreaIndex, null) {
-        }));
+        steps.add(new DeferredAction(() -> new ApproachPreloadAction(
+                new HiveRouteAction(teamColor, true, shootTarget, finalAreaIndex, null) {
+                }, turretBig, turretSmall, shootTarget)));
 
         if (includeAim) {
             MecanumDrive drive = RobotPosition.getInstance().getDrive();
-            steps.add(new AutoAimAction(drive, turret));
+            steps.add(new AutoAimAction(drive, turretBig, turretSmall, sweeper));
         }
 
         return new SequentialAction(steps);

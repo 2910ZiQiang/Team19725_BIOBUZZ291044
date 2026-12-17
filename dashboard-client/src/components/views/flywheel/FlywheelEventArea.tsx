@@ -14,6 +14,10 @@ import { describeKeys } from '@/flywheel/keys';
 import type { FlywheelEvent } from '@/flywheel/types';
 import { useEngineTick } from '@/flywheel/useEngineTick';
 import { useSessionState } from '@/flywheel/useSession';
+import {
+  FLYWHEEL_VERSION_LABEL,
+  FLYWHEEL_VERSION_TITLE,
+} from '@/flywheel/version';
 import { colors, ThemeConsumer } from '@/hooks/useTheme';
 
 import FlywheelEventTile from './FlywheelEventTile';
@@ -111,6 +115,12 @@ function FlywheelEventArea() {
         <BaseViewIcons>
           <span className="pr-2 text-sm">
             已检测 {complete.length} 次 · {session.label}
+          </span>
+          <span
+            className="pr-2 text-xs opacity-60"
+            title={FLYWHEEL_VERSION_TITLE}
+          >
+            {FLYWHEEL_VERSION_LABEL}
           </span>
           <button
             type="button"

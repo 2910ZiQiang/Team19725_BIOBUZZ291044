@@ -5,13 +5,18 @@ import androidx.annotation.NonNull;
 import com.acmerobotics.dashboard.telemetry.TelemetryPacket;
 import com.acmerobotics.roadrunner.Action;
 import com.acmerobotics.roadrunner.Pose2d;
+import com.acmerobotics.roadrunner.TrajectoryActionBuilder;
 
 import org.firstinspires.ftc.teamcode.Parameter.HypParams;
 import org.firstinspires.ftc.teamcode.Parameter.TeamColor;
 import org.firstinspires.ftc.teamcode.Processors.RobotPosition.RobotPosition;
 import org.firstinspires.ftc.teamcode.RoadRunner.MecanumDrive;
 import org.firstinspires.ftc.teamcode.utility.Geometry.ConvexPolygon;
+import org.firstinspires.ftc.teamcode.utility.HiveRoutePlanner;
 import org.firstinspires.ftc.teamcode.utility.Vector2D;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * 依次抵达两个发射区域中各自距离场地原点最近的顶点。
@@ -74,11 +79,17 @@ public class GoToShootAreaNearestVerticesAction implements Action {
         this.firstVertexPose = nearestVertexToOriginPose(nearestArea, goal);
         this.secondVertexPose = nearestVertexToOriginPose(otherArea, goal);
 
-        // 单个 actionBuilder 链：两个顶点依次作为途经点，段间速度连续、不中途停车
-        this.trajectoryAction = drive.actionBuilder(currentPose)
-                .strafeToLinearHeading(firstVertexPose.position, firstVertexPose.heading.toDouble())
-                .strafeToLinearHeading(secondVertexPose.position, secondVertexPose.heading.toDouble())
-                .build();
+        // 两段各自先经 HiveRoutePlanner 规划绕行途经点（末项为各段终点），避免直线压禁线；
+        // 再串成单条连续轨迹：段间速度连续、不中途停车
+        List<Pose2d> nodes = new ArrayList<>();
+        nodes.addAll(HiveRoutePlanner.waypoints(teamColor, currentPose, firstVertexPose, false));
+        nodes.addAll(HiveRoutePlanner.waypoints(teamColor, firstVertexPose, secondVertexPose, false));
+
+        TrajectoryActionBuilder builder = drive.actionBuilder(currentPose);
+        for (Pose2d wp : nodes) {
+            builder = builder.strafeToLinearHeading(wp.position, wp.heading.toDouble());
+        }
+        this.trajectoryAction = builder.build();
     }
 
     @Override

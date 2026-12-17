@@ -64,7 +64,7 @@ public void loop() {
 |------|------|
 | `getGoalPose()` | 当前瞄准球门点（仅 x/y 有效，heading 无意义），由 `update()` 每帧刷新 |
 | `isGoalDown()` | 当前是否瞄准 AudienceDown 侧 |
-| `setManualGoalDown(boolean)` | 操作手手动指定球门（TeleOp 中映射为 GP2.LT/RT） |
+| `setManualGoalDown(boolean)` | 操作手手动指定球门（双人模式映射为 GP2.LT/RT；单人模式映射为 GP1.LT/RT） |
 
 选择优先级（每次 `update()` 按此刷新）：
 
@@ -74,7 +74,9 @@ public void loop() {
 
 > 注意：手动设置应在同一帧 `update()` **之前**调用。`update()` 只在本帧 MT1 解出非 MIDDLE 观测时覆盖手动值；MT1 无读数或 MIDDLE 时手动值保持。
 >
-> TeleOp 中 GP1.LT/RT 的车头瞄准**不**走这里（不调用 `setManualGoalDown`），只临时选择车头球门，不影响 `getGoalPose()`。
+> **双人模式**：GP1.LT/RT 的车头瞄准**不**走这里（不调用 `setManualGoalDown`），只临时选择车头球门，不影响 `getGoalPose()`；球门选择只由 GP2.LT/RT 承担。
+>
+> **单人模式**（GP1 十字键↓ 切换）：GP1 一人操控全部，LT/RT 同时承担两职责——（1）调用 `setManualGoalDown()` 选择炮台/共享球门；（2）车头同步瞄准该球门。即单人模式下 GP1.LT/RT **会**改写 `getGoalPose()`。
 
 ### 速度信息获取
 

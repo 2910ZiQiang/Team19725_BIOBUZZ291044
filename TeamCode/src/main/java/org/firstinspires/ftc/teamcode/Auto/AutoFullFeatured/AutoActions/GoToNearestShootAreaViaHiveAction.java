@@ -39,6 +39,33 @@ public class GoToNearestShootAreaViaHiveAction extends HiveRouteAction {
         this.targetAreaIndex = currentShootAreaIndex(teamColor);
     }
 
+    /**
+     * 指定目标发射区域序号（而非按当前位姿就近选择）的版本。
+     * 用于调用方已按 HIVE 抬升侧等规则决定好 FIRST / SECOND 发射区的场景。
+     *
+     * @param teamColor 队伍颜色
+     * @param goal      预瞄准的单个球门目标点
+     * @param areaIndex 目标发射区域序号（{@link HiveRouteAction#FIRST} / {@link HiveRouteAction#SECOND}）
+     */
+    public GoToNearestShootAreaViaHiveAction(TeamColor teamColor, Pose2d goal, int areaIndex) {
+        this(teamColor, goal, areaIndex, null);
+    }
+
+    /**
+     * 指定目标发射区域序号（而非按当前位姿就近选择）的版本。
+     *
+     * @param teamColor 队伍颜色
+     * @param goal      预瞄准的单个球门目标点
+     * @param areaIndex 目标发射区域序号（{@link HiveRouteAction#FIRST} / {@link HiveRouteAction#SECOND}）
+     * @param sweeper   集球器，可为 null
+     */
+    public GoToNearestShootAreaViaHiveAction(TeamColor teamColor, Pose2d goal, int areaIndex, Sweeper sweeper) {
+        super(teamColor, true,
+                GoToNearestShootAreaAvoidHiveAction.nearestShootAreaTargetPose(teamColor, areaIndex, goal),
+                areaIndex, sweeper);
+        this.targetAreaIndex = areaIndex;
+    }
+
     /** @return 本 Action 前往的发射区域序号 */
     public int targetAreaIndex() {
         return targetAreaIndex;

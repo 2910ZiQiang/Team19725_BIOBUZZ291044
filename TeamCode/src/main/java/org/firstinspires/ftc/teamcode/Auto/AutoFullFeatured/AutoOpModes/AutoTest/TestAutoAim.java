@@ -22,9 +22,10 @@ public class TestAutoAim extends ActionTestBase {
 
     @Override
     protected Action createTestAction() {
-        Turret turret = new Turret(hardwareMap, telemetry);
+        Turret turretBig = new Turret(hardwareMap, telemetry, Turret.Side.BIG);
+        Turret turretSmall = new Turret(hardwareMap, telemetry, Turret.Side.SMALL);
         // 登记给基类：主循环每帧替它上报飞轮遥测
-        publishTurretTelemetry(turret);
-        return new AutoAimAction(RobotPosition.getInstance().getDrive(), turret);
+        publishTurretTelemetry(turretBig, turretSmall);
+        return new AutoAimAction(RobotPosition.getInstance().getDrive(), turretBig, turretSmall);
     }
 }

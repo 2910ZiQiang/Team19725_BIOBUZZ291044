@@ -24,6 +24,7 @@ import {
 import type { FlywheelEvent } from '@/flywheel/types';
 import { useDutyChartVisible } from '@/flywheel/useDutyChartVisible';
 import { useEngineTick } from '@/flywheel/useEngineTick';
+import { FLYWHEEL_VERSION_LABEL } from '@/flywheel/version';
 import { colors, ThemeConsumer } from '@/hooks/useTheme';
 
 type DutyTileProps = {
@@ -187,6 +188,9 @@ function FlywheelDutyArea() {
         <BaseViewIcons>
           <span className="pr-2 text-sm">
             {visible ? `${events.length} 张` : '已关闭'}
+          </span>
+          <span className="pr-2 text-xs opacity-60">
+            {FLYWHEEL_VERSION_LABEL}
           </span>
           {withParts ? (
             <label className="flex items-center pr-2 text-xs">

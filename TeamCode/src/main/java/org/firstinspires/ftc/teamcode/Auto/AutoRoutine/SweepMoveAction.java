@@ -8,16 +8,19 @@ import com.acmerobotics.roadrunner.Pose2d;
 import com.acmerobotics.roadrunner.TrajectoryActionBuilder;
 
 import org.firstinspires.ftc.teamcode.Controllers.Sweeper.Sweeper;
+import org.firstinspires.ftc.teamcode.Parameter.TeamColor;
 import org.firstinspires.ftc.teamcode.Processors.RobotPosition.RobotPosition;
 import org.firstinspires.ftc.teamcode.RoadRunner.MecanumDrive;
+
+import java.util.List;
 
 /**
  * 规定路线中的「边前往吸球终点、边吸球」：当前位姿 → 目标位姿，全程开启集球器。
  *
  * <p>与 {@link RoutineMoveAction} 的差别：
  * <ul>
- *   <li>轨迹为<b>一条直线段</b>（不经过 {@code HiveRoutePlanner} 绕行），
- *       由调用方给定的吸球起点 / 终点决定；</li>
+ *   <li>本段为<b>固定直线</b>扫球（途经点取 {@link RoutineRoutes#directVia()}，明确不绕行），
+ *       因为扫球起点 / 终点都位于同一条场地边界附近，绕行会漏球；</li>
  *   <li>从第一帧起放下铲子并持续 {@link Sweeper#setEat()}，到位后 {@link Sweeper#setStop()}。</li>
  * </ul>
  *
@@ -29,6 +32,8 @@ public class SweepMoveAction implements Action {
     private final Pose2d targetPose;
     /** 集球器 */
     private final Sweeper sweeper;
+    /** 队伍颜色（决定 Hive 矩形与禁线位置） */
+    private final TeamColor teamColor;
 
     /** 首次 run() 时构建的轨迹 */
     private Action trajectoryAction;
@@ -36,10 +41,12 @@ public class SweepMoveAction implements Action {
     private boolean started;
 
     /**
+     * @param teamColor  队伍颜色
      * @param targetPose 吸球终点位姿
      * @param sweeper    集球器
      */
-    public SweepMoveAction(Pose2d targetPose, Sweeper sweeper) {
+    public SweepMoveAction(TeamColor teamColor, Pose2d targetPose, Sweeper sweeper) {
+        this.teamColor = teamColor;
         this.targetPose = targetPose;
         this.sweeper = sweeper;
     }
@@ -50,11 +57,15 @@ public class SweepMoveAction implements Action {
             RobotPosition robotPosition = RobotPosition.getInstance();
             Pose2d start = robotPosition.getPose2d();
             MecanumDrive drive = robotPosition.getDrive();
+            // 固定直线扫球：本段沿同一侧边界，明确不设绕行途经点（RoutineRoutes.directVia）
+            List<Pose2d> waypoints = RoutineRoutes.directVia();
             TrajectoryActionBuilder builder =
                     drive.actionBuilder(start, MecanumDrive.PARAMS.maxWheelVel);
-            trajectoryAction = builder
-                    .strafeToLinearHeading(targetPose.position, targetPose.heading.toDouble())
-                    .build();
+            for (Pose2d wp : waypoints) {
+                builder = builder.strafeToLinearHeading(wp.position, wp.heading.toDouble());
+            }
+            builder = builder.strafeToLinearHeading(targetPose.position, targetPose.heading.toDouble());
+            trajectoryAction = builder.build();
         }
 
         if (!started) {

@@ -4,6 +4,7 @@ import com.acmerobotics.roadrunner.Action;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 
 import org.firstinspires.ftc.teamcode.Auto.AutoConservative.AutoActions.GoToShootAreaAction;
+import org.firstinspires.ftc.teamcode.Controllers.Turret.Turret;
 
 /**
  * 实机测试：{@link GoToShootAreaAction} —— 到所选发射区域内最近点并预瞄球门。
@@ -30,6 +31,10 @@ public class TestGoToShootArea extends ActionTestBase {
 
     @Override
     protected Action createTestAction() {
-        return new GoToShootAreaAction(teamColor, optionIndex, selectedGoal());
+        Turret turretBig = new Turret(hardwareMap, telemetry, Turret.Side.BIG);
+        Turret turretSmall = new Turret(hardwareMap, telemetry, Turret.Side.SMALL);
+        publishTurretTelemetry(turretBig, turretSmall);
+        return new GoToShootAreaAction(teamColor, optionIndex, selectedGoal(), false,
+                turretBig, turretSmall);
     }
 }

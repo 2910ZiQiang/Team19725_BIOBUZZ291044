@@ -7,10 +7,12 @@ import com.acmerobotics.roadrunner.Action;
 import com.acmerobotics.roadrunner.Pose2d;
 import com.acmerobotics.roadrunner.TrajectoryActionBuilder;
 
+import org.firstinspires.ftc.teamcode.Controllers.Turret.Turret;
 import org.firstinspires.ftc.teamcode.Parameter.HypParams;
 import org.firstinspires.ftc.teamcode.Parameter.TeamColor;
 import org.firstinspires.ftc.teamcode.Processors.RobotPosition.RobotPosition;
 import org.firstinspires.ftc.teamcode.RoadRunner.MecanumDrive;
+import org.firstinspires.ftc.teamcode.utility.FlywheelPreload;
 import org.firstinspires.ftc.teamcode.utility.Geometry.ConvexPolygon;
 import org.firstinspires.ftc.teamcode.utility.HiveRoutePlanner;
 import org.firstinspires.ftc.teamcode.utility.Vector2D;
@@ -46,6 +48,9 @@ public class GoToShootAreaAction implements Action {
     private final Action trajectoryAction;
     private final Pose2d targetPose;
     private final int areaIndex;
+    private final Turret turretBig;      // 非空：到达前 leadSec 秒开始飞轮预载
+    private final Turret turretSmall;
+    private boolean preloading = false;
 
     /**
      * @param teamColor 队伍颜色
@@ -64,6 +69,18 @@ public class GoToShootAreaAction implements Action {
      *                    保守版无三等分点检查，仅影响路径几何。
      */
     public GoToShootAreaAction(TeamColor teamColor, int areaIndex, Pose2d goal, boolean throughHive) {
+        this(teamColor, areaIndex, goal, throughHive, null, null);
+    }
+
+    /**
+     * @param turretBig   大炮台；非空时本 Action 在预计到达前 {@link FlywheelPreload#leadSec} 秒
+     *                    开始飞轮预载（扳机关闭）
+     * @param turretSmall 小炮台；同上
+     */
+    public GoToShootAreaAction(TeamColor teamColor, int areaIndex, Pose2d goal, boolean throughHive,
+                               Turret turretBig, Turret turretSmall) {
+        this.turretBig = turretBig;
+        this.turretSmall = turretSmall;
         if (areaIndex != FIRST && areaIndex != SECOND) {
             throw new IllegalArgumentException("areaIndex must be FIRST(1) or SECOND(2)");
         }
@@ -93,26 +110,28 @@ public class GoToShootAreaAction implements Action {
 
         this.targetPose = new Pose2d(targetX, targetY, heading);
 
-        if (throughHive) {
-            // 经 Hive 正下方规划途经点（保守版：无三等分点检查，仅几何约束）
-            List<Pose2d> waypoints = HiveRoutePlanner.waypoints(
-                    teamColor, currentPose, targetPose, true);
-            TrajectoryActionBuilder builder = drive.actionBuilder(currentPose);
-            for (int i = 1; i < waypoints.size(); i++) {
-                Pose2d wp = waypoints.get(i);
-                builder = builder.strafeToLinearHeading(wp.position, wp.heading.toDouble());
-            }
-            this.trajectoryAction = builder.build();
-        } else {
-            // 单段直达
-            this.trajectoryAction = drive.actionBuilder(currentPose)
-                    .strafeToLinearHeading(targetPose.position, targetPose.heading.toDouble())
-                    .build();
+        // 两种模式都必须经 HiveRoutePlanner 规划（末项为终点）：throughHive=true 走 Hive 正下方，
+        // false 走外侧车道绕开 Hive 矩形；直接直线会压到 Hive 禁线。
+        List<Pose2d> waypoints = HiveRoutePlanner.waypoints(
+                teamColor, currentPose, targetPose, throughHive);
+        TrajectoryActionBuilder builder = drive.actionBuilder(currentPose);
+        for (Pose2d wp : waypoints) {
+            builder = builder.strafeToLinearHeading(wp.position, wp.heading.toDouble());
         }
+        this.trajectoryAction = builder.build();
     }
 
     @Override
     public boolean run(@NonNull TelemetryPacket packet) {
+        // 即将到达（预计剩余 ≤ leadSec）：提前预载飞轮，抵达后可立即发射
+        if (!preloading && FlywheelPreload.shouldStart(targetPose)) {
+            preloading = true;
+        }
+        if (preloading) {
+            FlywheelPreload.drive(turretBig);
+            FlywheelPreload.drive(turretSmall);
+        }
+        packet.put("Flywheel preload", preloading);
         packet.put("GoToShootArea", "Driving to shooting area #" + areaIndex);
         packet.put("ShootArea index", areaIndex);
         packet.put("ShootArea x", targetPose.position.x);

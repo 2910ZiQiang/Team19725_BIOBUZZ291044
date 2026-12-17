@@ -11,6 +11,7 @@
 | `Vector2D.java` | 二维向量类，提供平移、旋转、缩放、对称、点积等几何运算 |
 | `Vector3D.java` | 三维向量类，提供绕轴旋转、平面投影、球坐标转换等空间运算 |
 | `ActionRunner.java` | 动作执行器，基于 Road Runner `Action`，串行执行动作队列 |
+| `DashboardFieldPublisher.java` | FTC Dashboard Field 视图发布器：灰色淡 polyline（实际走过的轨迹，最近 150 帧）+ 当前位姿。**两种使用模式** — ① 自动 publish：比赛程序通过 `RobotPosition.update()` 末尾的 `publish(pose, bodyVel, vx, vy)` 每帧统一发送；② 手工 packet：调用方（如 AutoTestBase）在主循环里先 `recordTrail(pose)` 记录轨迹点，再 `drawTrail(canvas)` 画到自己构造的 TelemetryPacket 上，最后自己 sendTelemetryPacket() —— 适合把规划轨迹、实际轨迹、机器人合并到同一帧 overlay，避免 RobotPosition.update() 末尾 publish 再发一个 packet 造成叠加冲突。所有 OpMode 共用一个静态 trail；**`reset()` 每次 START 前清空 trail 列表并主动发一个空 TelemetryPacket 清屏**，消除 OpMode 切换间 Dashboard Field 短暂残留上一局画面的窗口 |
 | `AutoStartOptions.java` | 自动阶段开局选项：waitForStart 前按 **gamepad1.X** 切换「开局是否先发射」（默认 `true`）、按 **gamepad1.Y** 切换「第二次循环去第一发射区域」（默认 `false`）、按 **gamepad1.A** 循环切换「AREA_CYCLE_MODE」（默认 `OFF`，支持 EVEN/ODD/EVERY 四种枚举值）；`reset()` 每局复位，`update(Gamepad)` 检测按下沿 |
 | `HypParams.java` | 全局超参数配置类，使用 `@Config` 支持 FTC Dashboard 实时调参 |
 | `Algebra/` | 代数工具目录，包含多项式方程求解器与复数运算 |

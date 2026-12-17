@@ -9,10 +9,13 @@ import com.acmerobotics.roadrunner.Pose2d;
 import org.firstinspires.ftc.teamcode.Parameter.HypParams;
 import org.firstinspires.ftc.teamcode.Parameter.TeamColor;
 import org.firstinspires.ftc.teamcode.Processors.RobotPosition.RobotPosition;
+import org.firstinspires.ftc.teamcode.Controllers.Turret.Turret;
+import org.firstinspires.ftc.teamcode.utility.FlywheelPreload;
 import org.firstinspires.ftc.teamcode.utility.Geometry.ConvexPolygon;
+import org.firstinspires.ftc.teamcode.utility.HiveRoutePlanner;
 import org.firstinspires.ftc.teamcode.utility.Vector2D;
 
-import java.util.Collections;
+import java.util.List;
 
 /**
  * 抵达指定发射区域内距离机器人最近的点（合并原第一 / 第二发射区域 Action）。
@@ -46,6 +49,9 @@ public class GoToShootAreaAction implements Action {
     private final Action trajectoryAction;
     private final Pose2d targetPose;
     private final int areaIndex;
+    private final Turret turretBig;      // 非空：到达前 leadSec 秒开始飞轮预载
+    private final Turret turretSmall;
+    private boolean preloading = false;
 
     /**
      * @param teamColor 队伍颜色
@@ -64,6 +70,18 @@ public class GoToShootAreaAction implements Action {
      *                    还是沿矩形外侧（{@code false}）。非改道时不影响主路径。
      */
     public GoToShootAreaAction(TeamColor teamColor, int areaIndex, Pose2d goal, boolean throughHive) {
+        this(teamColor, areaIndex, goal, throughHive, null, null);
+    }
+
+    /**
+     * @param turretBig   大炮台；非空时本 Action 在预计到达前 {@link FlywheelPreload#leadSec} 秒
+     *                    开始飞轮预载（扳机关闭）
+     * @param turretSmall 小炮台；同上
+     */
+    public GoToShootAreaAction(TeamColor teamColor, int areaIndex, Pose2d goal, boolean throughHive,
+                               Turret turretBig, Turret turretSmall) {
+        this.turretBig = turretBig;
+        this.turretSmall = turretSmall;
         if (areaIndex != FIRST && areaIndex != SECOND) {
             throw new IllegalArgumentException("areaIndex must be FIRST(1) or SECOND(2)");
         }
@@ -91,14 +109,26 @@ public class GoToShootAreaAction implements Action {
                 goal.position.x - targetX);
 
         this.targetPose = new Pose2d(targetX, targetY, heading);
+        // 主路径也必须先经 HiveRoutePlanner 规划（末项为终点），否则起点到发射区域的直线
+        // 可能穿越 Hive 禁线；绕行/穿行方式由 throughHive 决定。
+        List<Pose2d> waypoints = HiveRoutePlanner.waypoints(teamColor, currentPose, targetPose, throughHive);
         // 行驶中在路径两个三等分点处面向最近的 Hive 端点，并据实时球门判断是否在抬升侧，
         // 必要时改道去另一个发射区域（见 ShootAreaApproachAction）
         this.trajectoryAction = new ShootAreaApproachAction(teamColor, currentPose,
-                Collections.singletonList(targetPose), areaIndex, throughHive);
+                waypoints, areaIndex, throughHive);
     }
 
     @Override
     public boolean run(@NonNull TelemetryPacket packet) {
+        // 即将到达（预计剩余 ≤ leadSec）：提前预载飞轮，抵达后可立即发射
+        if (!preloading && FlywheelPreload.shouldStart(targetPose)) {
+            preloading = true;
+        }
+        if (preloading) {
+            FlywheelPreload.drive(turretBig);
+            FlywheelPreload.drive(turretSmall);
+        }
+        packet.put("Flywheel preload", preloading);
         packet.put("GoToShootArea", "Driving to shooting area #" + areaIndex);
         packet.put("ShootArea index", areaIndex);
         packet.put("ShootArea x", targetPose.position.x);

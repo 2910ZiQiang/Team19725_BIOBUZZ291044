@@ -119,6 +119,30 @@ export type ChartSpan = {
   color: string;
 };
 
+/**
+ * A vertical marker at one instant of the x axis (used for the drop
+ * compensation trigger). It is drawn with the chart's own x scale, so it follows
+ * every pan / zoom / window change of the card instead of a second transform.
+ */
+export type ChartTimeMark = {
+  /** epoch ms of the mark */
+  t: number;
+  color: string;
+  /** default true: a vertical dashed line reads as "an event at this instant" */
+  dashed?: boolean;
+  /** default 1 */
+  lineWidth?: number;
+  /** default 1 */
+  alpha?: number;
+};
+
+/** One legend key that is not a series (e.g. the dashed trigger line). */
+export type ChartLegendItem = {
+  name: string;
+  color: string;
+  dashed?: boolean;
+};
+
 export type ChartStyle = {
   gridColor: string;
   textColor: string;
@@ -145,9 +169,13 @@ export type ChartOptions = {
   xTickFormat?: (value: number) => string;
   refLines?: ChartReferenceLine[];
   spans?: ChartSpan[];
+  /** vertical time markers (compensation trigger lines), drawn on top of the plot */
+  timeMarks?: ChartTimeMark[];
   annotations?: string[];
   /** default true */
   legend?: boolean;
+  /** extra legend keys appended after the series keys (trigger line, ...) */
+  legendExtra?: ChartLegendItem[];
   emptyText?: string;
 };
 
@@ -284,8 +312,14 @@ function drawLegend(
   plotRight: number,
   centerY: number,
   fontSize: number,
+  extra: ChartLegendItem[] = [],
 ): void {
-  const items = series.filter((item) => item.ts.length > 1);
+  const items: ChartLegendItem[] = series
+    .filter((item) => item.ts.length > 1)
+    .map((item) => ({ name: item.name, color: item.color }));
+  for (const item of extra) {
+    items.push(item);
+  }
   if (items.length === 0) {
     return;
   }
@@ -300,12 +334,18 @@ function drawLegend(
     itemGap * (items.length - 1);
   let cursor = plotRight - totalWidth;
   items.forEach((item, index) => {
+    ctx.save();
     ctx.strokeStyle = item.color;
-    ctx.lineWidth = 2;
+    ctx.lineWidth = item.dashed ? 1 : 2;
+    if (item.dashed) {
+      // the key must look like the line it advertises: dashed
+      ctx.setLineDash([4, 3]);
+    }
     ctx.beginPath();
     ctx.moveTo(cursor, centerY);
     ctx.lineTo(cursor + keyLength, centerY);
     ctx.stroke();
+    ctx.restore();
     ctx.fillStyle = item.color;
     ctx.textAlign = 'left';
     ctx.fillText(item.name, cursor + keyLength + keyGap, centerY);
@@ -455,6 +495,7 @@ export function drawChart(
       plotRight,
       padding + fontSize / 2,
       fontSize,
+      options.legendExtra,
     );
   }
 
@@ -592,6 +633,46 @@ export function drawChart(
     drawSeries(ctx, series, xScale, yScale, plotWidth, lineWidth);
   }
   ctx.restore();
+
+  // ---- vertical time marks ----------------------------------------------
+  // Drawn ON TOP of the curves (the compensation trigger is the instant the
+  // operator curses the wheel about) but still inside the plot clip, so a mark
+  // whose t sits outside [xMin, xMax] can never spill into the labels. The lines
+  // reuse `xScale`, which is the whole point: they have to move with the window
+  // and the zoom of the card instead of owning a second transform.
+  const timeMarks = options.timeMarks ?? [];
+  if (timeMarks.length > 0) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(plotLeft, plotTop, plotWidth, plotHeight);
+    ctx.clip();
+    let lastX = Number.NaN;
+    for (const mark of timeMarks) {
+      if (!Number.isFinite(mark.t)) {
+        continue;
+      }
+      const x = xScale(mark.t);
+      // a burst that triggers several times inside one pixel column is one
+      // line: redrawing it would only darken the dash pattern
+      if (Number.isFinite(lastX) && Math.abs(x - lastX) < 0.5) {
+        continue;
+      }
+      lastX = x;
+      ctx.save();
+      ctx.globalAlpha = mark.alpha ?? 1;
+      ctx.strokeStyle = mark.color;
+      ctx.lineWidth = mark.lineWidth ?? 1;
+      if (mark.dashed !== false) {
+        ctx.setLineDash([4, 3]);
+      }
+      ctx.beginPath();
+      ctx.moveTo(x, plotTop);
+      ctx.lineTo(x, plotBottom);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
 
   // ---- reference-line labels ---------------------------------------------
   // Drawn after the curves, not before: a label belongs on top of the plot.

@@ -36,7 +36,7 @@ import java.util.List;
  *   <li>左摇杆 → 底盘平移；右摇杆 X → 底盘旋转</li>
  *   <li>LT / RT → 按住时车头指向该扳机对应的球门（红方 LT = AudienceDown、RT = AudienceUp）</li>
  *   <li>X → 切换无头模式；A → 重新做 2 秒视觉均值校准并重置定位（不回退 ResetPose）</li>
- *   <li>LB → 吃球；RB → 吐出；B → 清零球道计数；Y → 切换铲子抬起/放下</li>
+ *   <li>LB → 吃球；RB → 吐出；B → 清零球道计数；Start → 切换铲子抬起/放下</li>
  * </ul>
  *
  * <p><b>副控（gamepad2）</b>
@@ -90,7 +90,8 @@ public class FullTest extends LinearOpMode {
 
     private Chassis chassis;
     private Sweeper sweeper;
-    private Turret turret;
+    private Turret turretBig;
+    private Turret turretSmall;
     private ActionRunner actionRunner;
     /** 球道光电门：复用 BallCounter 持有的同一实例，本类只读不采样 */
     private BreakBeamSensor beam;
@@ -123,8 +124,10 @@ public class FullTest extends LinearOpMode {
         actionRunner = new ActionRunner();
         chassis = new Chassis(hardwareMap, teamColor, actionRunner, telemetry, HypParams.ResetPoseRed);
         sweeper = new Sweeper(hardwareMap, telemetry);
-        turret = new Turret(hardwareMap, telemetry);
-        turret.stop();
+        turretBig = new Turret(hardwareMap, telemetry, Turret.Side.BIG);
+        turretSmall = new Turret(hardwareMap, telemetry, Turret.Side.SMALL);
+        turretBig.stop();
+        turretSmall.stop();
 
         // 光电门复用 RobotPosition/BallCounter 已持有的实例（只读）。
         // 不在这里 new：同一模拟口被两个对象各采一次会让 EMA 每帧推进两次，
@@ -139,7 +142,7 @@ public class FullTest extends LinearOpMode {
         telemetry.addLine("Left Stick: drive | Right Stick X: rotate");
         telemetry.addLine("LT / RT (hold): chassis aim DOWN / UP");
         telemetry.addLine("X: toggle no-head | A: vision recalibrate");
-        telemetry.addLine("LB: eat | RB: output | B: reset ball count | Y: shovel up/down");
+        telemetry.addLine("LB: eat | RB: output | B: reset ball count | Start: shovel up/down");
         telemetry.addLine("--- P2: 炮台（手动） ---");
         telemetry.addLine("LT / RT (hold): goal DOWN / UP");
         telemetry.addLine("X: cycle yaw mode REL / ABS / GOAL");
@@ -187,8 +190,8 @@ public class FullTest extends LinearOpMode {
                 chassis.exchangeUseNoHeadMode();
             }
 
-            // Y：切换铲子抬/放（当前为抬起则放下，否则抬起）
-            if (gamepad1.yWasPressed()) {
+            // Start：切换铲子抬/放（当前为抬起则放下，否则抬起）
+            if (gamepad1.startWasPressed()) {
                 if (sweeper.isShovelUp()) {
                     sweeper.setShovelDown();
                 } else {
@@ -213,10 +216,13 @@ public class FullTest extends LinearOpMode {
             boolean fireKey = gamepad2.a && fireArmed;
 
             if (gamepad2.xWasReleased()) {
-                turret.cycleManualYawMode();
+                turretBig.cycleManualYawMode();
+                turretSmall.cycleManualYawMode();
             }
 
-            Turret.FireReady ready = updateManualTurret(fireKey);
+            boolean[] ready = updateManualTurret(fireKey);
+            boolean readyBig = ready[0];
+            boolean readySmall = ready[1];
 
             // ======== 送球联动：扳机释放 → 强制供球，其余时间恢复一操控制 ========
             boolean firing = fireKey;
@@ -244,8 +250,8 @@ public class FullTest extends LinearOpMode {
 
             telemetry.addData("Team", "RED");
             telemetry.addData("useNoHeadMode", chassis.getUseNoHeadMode());
-            telemetry.addData("Fire ready big", ready.big);
-            telemetry.addData("Fire ready small", ready.small);
+            telemetry.addData("Fire ready big", readyBig);
+            telemetry.addData("Fire ready small", readySmall);
             telemetry.addData("Ball count", "%d / %d",
                     RobotPosition.getInstance().getBallCount(), Sweeper.BallMax);
             // 光电门原始/滤波电压与遮挡读数（与 IntakeTest 同口径），用于核对阈值裕度
@@ -281,10 +287,11 @@ public class FullTest extends LinearOpMode {
 
             chassis.telemetry();
             sweeper.setTelemetry();
-            turret.setTelemetry();
+            turretBig.setTelemetry();
+            turretSmall.setTelemetry();
 
             telemetry.addLine("--- manual targets ---");
-            telemetry.addData("Manual yaw mode", turret.getManualYawMode());
+            telemetry.addData("Manual yaw mode", turretBig.getManualYawMode());
             telemetry.addData("Target speed big (tick/s)", targetSpeedBig);
             telemetry.addData("Target speed small (tick/s)", targetSpeedSmall);
             telemetry.addData("Target pitch big / small", "%.3f / %.3f", targetPitchBig, targetPitchSmall);
@@ -305,7 +312,8 @@ public class FullTest extends LinearOpMode {
         chassis.update(0, 0, 0);
         sweeper.setStop();
         sweeper.update();
-        turret.stop();
+        turretBig.stop();
+        turretSmall.stop();
     }
 
     // ==================== 视觉校准 ====================
@@ -432,9 +440,9 @@ public class FullTest extends LinearOpMode {
      * 直接给定 yaw / 仰角 / 转速 / 扳机。
      *
      * @param fireKey 扳机键（同时释放大球与小球）
-     * @return 本帧两个发射器是否具备发射条件
+     * @return {大球是否具备发射条件, 小球是否具备发射条件}
      */
-    private Turret.FireReady updateManualTurret(boolean fireKey) {
+    private boolean[] updateManualTurret(boolean fireKey) {
         // ---- 仰角：摇杆速率积分、松手保持 ----
         double now = getRuntime();
         double dt = (lastPitchTime == 0) ? 0.02 : (now - lastPitchTime);
@@ -456,8 +464,9 @@ public class FullTest extends LinearOpMode {
         targetSpeedBig = clamp(targetSpeedBig + v * speedStep, 0, Shooter.BIG_PARAMS.flywheel.speedMax);
         targetSpeedSmall = clamp(targetSpeedSmall + h * speedStep, 0, Shooter.SMALL_PARAMS.flywheel.speedMax);
 
-        return turret.updateManual(yawRate, targetPitchBig, targetPitchSmall,
-                targetSpeedBig, targetSpeedSmall, fireKey, fireKey);
+        boolean readyBig = turretBig.updateManual(yawRate, targetPitchBig, targetSpeedBig, fireKey);
+        boolean readySmall = turretSmall.updateManual(yawRate, targetPitchSmall, targetSpeedSmall, fireKey);
+        return new boolean[]{readyBig, readySmall};
     }
 
     /** 仰角的单步积分：摇杆偏量 × pitchRatePerSec × dt，并钳到机械行程。 */

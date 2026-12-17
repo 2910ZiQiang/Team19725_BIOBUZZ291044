@@ -89,6 +89,18 @@ public abstract class HiveRouteAction implements Action {
         Pose2d start = RobotPosition.getInstance().getPose2d();
         List<Pose2d> waypoints = HiveRoutePlanner.waypoints(teamColor, start, finalPose, throughHive);
 
+        // 起始路线即被判定「过近 Hive 禁线」时自动重规划：先试反侧外车道，
+        // 反侧仍被阻挡则改走 Hive 正下方，避免整段行驶压线。
+        if (!throughHive && HiveRoutePlanner.isRouteBlocked(teamColor, start, finalPose)) {
+            List<Pose2d> alternate = HiveRoutePlanner.waypoints(teamColor, start, finalPose, false,
+                    HiveRoutePlanner.otherAroundSide(teamColor, start, finalPose));
+            double threshold = HypParams.chassisHalfWidthIn + HypParams.hiveAvoidClearanceIn;
+            if (HiveRoutePlanner.isPathTooCloseToForbiddenLine(teamColor, alternate, threshold)) {
+                alternate = HiveRoutePlanner.waypoints(teamColor, start, finalPose, true);
+            }
+            waypoints = alternate;
+        }
+
         // 末速度 = 底盘最大移速（PARAMS.maxWheelVel），使轨迹以最快速度结束，
         // 便于与后续动作（如 AutoAimAction）衔接时减少停车损失。
         TrajectoryActionBuilder builder = drive.actionBuilder(start, MecanumDrive.PARAMS.maxWheelVel);

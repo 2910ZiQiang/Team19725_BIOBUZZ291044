@@ -14,6 +14,7 @@ import org.firstinspires.ftc.robotcore.external.Telemetry;
 import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
 import org.firstinspires.ftc.teamcode.utility.AimGeometry;
 import org.firstinspires.ftc.teamcode.utility.Shooter.FlywheelCalculator;
+import org.firstinspires.ftc.teamcode.utility.Shooter.FlywheelDropParams;
 import org.firstinspires.ftc.teamcode.utility.Shooter.FlywheelParams;
 import org.firstinspires.ftc.teamcode.utility.Vector2D;
 
@@ -147,7 +148,7 @@ public class Shooter {
         public double[] pitchPosPoints = new double[0];
         /** 与 {@link #pitchPosPoints} 一一对应的实测物理仰角 (deg) */
         public double[] pitchDegPoints = new double[0];
-        
+
         /** 供 Forge / Dashboard 反射使用的空构造 */
         public PitchInterpModel() {
         }
@@ -244,12 +245,18 @@ public class Shooter {
         public final double pitch;
         /** 对应飞轮转速 (tick/s，已按 speedMax 钳制) */
         public final int speed;
+        /**
+         * 请求射程是否落在有效区间 {@code [minRange, maxRange]} 内。
+         * false 表示射程已被钳到端点：速度/仰角只是端点近似，不应自动发射。
+         */
+        public final boolean rangeValid;
 
-        public ShotSolution(double yaw, double range, double pitch, int speed) {
+        public ShotSolution(double yaw, double range, double pitch, int speed, boolean rangeValid) {
             this.yaw = yaw;
             this.range = range;
             this.pitch = pitch;
             this.speed = speed;
+            this.rangeValid = rangeValid;
         }
     }
 
@@ -316,8 +323,31 @@ public class Shooter {
         public double triggerOffPos = 0.0;
 
         // ---- 就绪判据 ----
-        /** 俯仰舵机动作时间 (秒)：目标变更后经过该时间即视为到位（转速判据在 {@link FlywheelCalculator#isSettled()}） */
+        /** 俯仰舵机动作时间 (秒)：目标变更后经过该时间即视为到位（转速判据见 {@link #fireSettleFrac}） */
         public double pitchSettleTime = 0.25;
+
+        /**
+         * 释放扳机的转速到位误差带比例（放宽版）。
+         *
+         * <p>控制侧的到位判据用 {@link FlywheelParams#settleFrac}（0.02），但那个误差带同时
+         * 是<b>积分门限、电压冻结窗口、速度滤波拐点</b>的基准，放宽它会连带改变控制律。
+         * 这里单独开一个只影响「是否允许释放扳机」的误差带比例：
+         * {@code fireBand = max(fireSettleFrac·|ω*|, 2·quantStep)}，连续
+         * {@link FlywheelParams#settleFrames} 帧落在带内即认为转速到位。
+         *
+         * <p>默认 0.05（±5%），比控制侧 0.02 更宽松，用于应对发射瞬间飞轮掉速导致的
+         * 「迟迟不判到位、扳机不放」问题。设回 0.02 即退回与控制侧同带。
+         */
+        public double fireSettleFrac = 0.05;
+
+        /**
+         * 是否启用<b>飞轮掉速应对模式</b>（{@link FlywheelDropParams}）。
+         *
+         * <p><b>仅小球为 {@code true}</b>。大球保持 {@code false}：每帧被强制写回
+         * {@link FlywheelCalculator.DropMode#MODE1_ORIGINAL}，控制算法与改动前逐位一致。
+         * 这是一个实例开关而不是 Dashboard 字段：大球绝不允许被误切到实验模式。
+         */
+        public boolean dropModesEnabled = false;
 
         /** 供 Forge / Dashboard 反射使用的空构造 */
         public Params() {
@@ -338,29 +368,47 @@ public class Shooter {
     public static Params SMALL_PARAMS = new Params(FlywheelParams.SMALL);
 
     static {
-        // todo: 实机标定。共 6 个模型，大球 M1~M3 / 小球 M4~M6，参数与标定表互不共享：
+        // 实机标定参数。共 6 个模型，大球 M1~M3 / 小球 M4~M6，参数与标定表互不共享：
         //       M1/M4: cot α = a·R + b（程序外拟合后填 cotSlope/cotIntercept）
         //       M2/M5: s² = k·R² + n（按射程平方→转速平方回归，程序外拟合后填 speedSlope/speedIntercept）
         //       M3/M6: α ↔ 俯仰舵机位置标定点（用 PitchInterpCalibration 标定后粘贴数组）
         //       任一模型未填完时 solve 安全回退（pitchMax + 转速 0，即不自动发射）。
-        BIG_PARAMS.pitchCot.minRange = 30.0;
-        BIG_PARAMS.pitchCot.maxRange = 85.0;
-        BIG_PARAMS.speedModel.minRange = 30.0;
-        BIG_PARAMS.speedModel.maxRange = 85.0;
+        // 有效射程（区间外取端点、不外推）与预载转速上限，按发射器分别设置
+        BIG_PARAMS.pitchCot.minRange = 15.0;
+        BIG_PARAMS.pitchCot.maxRange = 65.0;
+        BIG_PARAMS.speedModel.minRange = 15.0;
+        BIG_PARAMS.speedModel.maxRange = 65.0;
+        BIG_PARAMS.preSpeedMax = 1700;
 
-        SMALL_PARAMS.pitchCot.minRange = 30.0;
-        SMALL_PARAMS.pitchCot.maxRange = 85.0;
-        SMALL_PARAMS.speedModel.minRange = 30.0;
-        SMALL_PARAMS.speedModel.maxRange = 85.0;
+        SMALL_PARAMS.pitchCot.minRange = 20.0;
+        SMALL_PARAMS.pitchCot.maxRange = 60.0;
+        SMALL_PARAMS.speedModel.minRange = 20.0;
+        SMALL_PARAMS.speedModel.maxRange = 60.0;
+        SMALL_PARAMS.preSpeedMax = 1850;
+
+        // 大球 M1/M2（实机标定）：
+        //   M1: cot α = 0.010089·R + 0.059100
+        //   M2: s²   = 128.299·R² + 2120782
+        BIG_PARAMS.pitchCot.cotSlope = 0.009089;
+        BIG_PARAMS.pitchCot.cotIntercept = 0.059100;
+        BIG_PARAMS.speedModel.speedSlope = 128.299;
+        BIG_PARAMS.speedModel.speedIntercept = 2119782.0;
+
+        //   M4: cot α = 0.008664·R + 0.219052
+        //   M5: s²   = 198.1856·R² + 1485849
+        SMALL_PARAMS.pitchCot.cotSlope = 0.008664;
+        SMALL_PARAMS.pitchCot.cotIntercept = 0.219052;
+        SMALL_PARAMS.speedModel.speedSlope = 198.1856;
+        SMALL_PARAMS.speedModel.speedIntercept = 1485849.0;
 
         // M3（大球）/ M6（小球）：仰角 ↔ 俯仰舵机位置标定点。
         // 第一维为舵机位置（必须升序、与仰角一一对应），第二维为实测物理仰角 (deg)。
         BIG_PARAMS.pitchInterp.setPitchPoints(
                 new double[]{0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0},
-                new double[]{76, 72.8, 70.65, 67.35, 63.6, 59.7, 56.0, 53.5, 50.9, 49.5, 49.2});
+                new double[]{73, 72, 69.5, 65.8, 62.4, 59.7, 56.0, 53.5, 50.9, 49.5, 49.2});
         SMALL_PARAMS.pitchInterp.setPitchPoints(
-                new double[]{0.0, 0.1, 0.2, 0.3, 0.4, 0.5},
-                new double[]{61.5, 59.8, 57.5, 53.8, 50.4, 47.65});
+                new double[]{0, 0.1, 0.2, 0.3, 0.4, 0.5},
+                new double[]{66.4, 62.8, 59.3, 56.3, 54.3, 53.4});
 
         // 大球扳机位置：关闭 0.65 / 释放 0.4
         BIG_PARAMS.triggerOffPos = 0.65;
@@ -370,6 +418,8 @@ public class Shooter {
         SMALL_PARAMS.triggerOnPos = 0.3;
         // 小球俯仰机械行程上限
         SMALL_PARAMS.pitchMax = 0.5;
+        // 小飞轮启用掉速应对模式（大球固定模式一，见 Params#dropModesEnabled）
+        SMALL_PARAMS.dropModesEnabled = true;
     }
 
     // ==================== 是否展开诊断遥测 ====================
@@ -403,6 +453,8 @@ public class Shooter {
     private double lastPitchCommand = Double.NaN;
     /** 俯仰目标最近一次变更的时刻 (秒) */
     private double pitchCommandTime = 0;
+    /** 释放扳机判据的连续达标帧数（误差带用 {@link Params#fireSettleFrac}，帧数沿用飞轮 settleFrames） */
+    private int fireSettleCount = 0;
 
     /** 最近一次下发的占空比（供遥测） */
     private double power = 0;
@@ -484,10 +536,29 @@ public class Shooter {
 
         // 飞轮速度闭环：参数每帧同步，Dashboard 改动即时生效
         fw.applyTo(calculator);
+        // 掉速应对模式：只有小飞轮会把 Dashboard 上的模式与参数灌进来；
+        // 大飞轮每帧被钉回模式一，控制算法与改动前逐位一致（用户要求：大飞轮不变）。
+        if (params.dropModesEnabled) {
+            FlywheelDropParams.applyTo(calculator);
+        } else {
+            calculator.mode = FlywheelCalculator.DropMode.MODE1_ORIGINAL;
+        }
         // 本帧唯一的硬件采样点：转速 / 电流 / 母线电压全部缓存，getter 与遥测只读缓存
         cachedVelocity = motor.getVelocity();
         cachedCurrent = motor.getCurrent(CurrentUnit.AMPS);
         cachedBusVoltage = scanBusVoltage();
+
+        // 释放扳机的转速就绪判据（放宽误差带）：只用 fireSettleFrac（比控制侧 settleFrac 松），
+        // 帧数沿用飞轮 settleFrames。与控制侧的积分门/电压冻结/滤波拐点解耦，不影响控制律。
+        double fireBand = Math.max(params.fireSettleFrac * Math.abs(targetSpeed), 2.0 * fw.quantStep);
+        if (targetSpeed > 0 && Math.abs(targetSpeed - cachedVelocity) <= fireBand) {
+            if (fireSettleCount < fw.settleFrames) {
+                fireSettleCount++;
+            }
+        } else {
+            fireSettleCount = 0;
+        }
+
         power = calculator.calculate(targetSpeed, cachedVelocity, cachedBusVoltage);
         motor.setPower(power);
 
@@ -557,8 +628,11 @@ public class Shooter {
         if (!params.pitchCot.isValid() || !params.speedModel.isValid()
                 || !params.pitchInterp.isValid()) {
             // 任一模型未标定：退化为最高仰角 + 转速 0，保持机构安全
-            return new ShotSolution(yaw, range, params.pitchMax, 0);
+            return new ShotSolution(yaw, range, params.pitchMax, 0, false);
         }
+        // 射程是否落在有效区间（区间外模型钳到端点，只能预载、不能自动发射）
+        boolean rangeValid = Double.isFinite(range)
+                && range >= params.pitchCot.minRange && range <= params.pitchCot.maxRange;
         // M1/M4: 射程 → 仰角；M3/M6: 仰角 → 舵机位置
         double alphaRad = params.pitchCot.alphaRadFor(range);
         double pos = params.pitchInterp.posForAlphaDeg(Math.toDegrees(alphaRad));
@@ -568,7 +642,7 @@ public class Shooter {
         }
         // M2/M5: 射程 → 转速
         return new ShotSolution(yaw, range, clampPitch(pos),
-                clampSpeed(params.speedModel.speedFor(range)));
+                clampSpeed(params.speedModel.speedFor(range)), rangeValid);
     }
 
     /** 把转速钳制到 [0, speedMax] */
@@ -592,22 +666,6 @@ public class Shooter {
             return params.pitchMax;
         }
         return Math.max(params.pitchMin, Math.min(params.pitchMax, pitch));
-    }
-
-    /**
-     * @return 插值标定表中的最低俯仰位置（表为空/非法时返回 {@link Params#pitchMin}）。
-     */
-    public double getMinPitch() {
-        double min = Double.POSITIVE_INFINITY;
-        double[] points = params.pitchInterp.pitchPosPoints;
-        if (points != null) {
-            for (double pos : points) {
-                if (Double.isFinite(pos) && pos < min) {
-                    min = pos;
-                }
-            }
-        }
-        return Double.isFinite(min) ? clampPitch(min) : params.pitchMin;
     }
 
     /**
@@ -647,17 +705,19 @@ public class Shooter {
         triggerServo.setPosition(params.triggerOffPos);
         motor.setPower(0);
         power = 0;
+        fireSettleCount = 0;
         calculator.reset(cachedVelocity);
     }
 
     // ==================== 读取 ====================
 
     /**
-     * @return 飞轮转速与俯仰机构是否均已到位。飞轮需进入稳态带（{@link FlywheelCalculator#isSettled()}）
-     *         且目标非零，俯仰舵机以动作时间近似判断。
+     * @return 飞轮转速与俯仰机构是否均已到位。飞轮需在放宽误差带
+     *         {@code max(Params#fireSettleFrac·|ω*|, 2·quantStep)} 内连续
+     *         {@link FlywheelParams#settleFrames} 帧且目标非零，俯仰舵机以动作时间近似判断。
      */
     public boolean isReady() {
-        boolean speedReady = targetSpeed > 0 && calculator.isSettled();
+        boolean speedReady = targetSpeed > 0 && fireSettleCount >= fw().settleFrames;
         boolean pitchReady = seconds() - pitchCommandTime >= params.pitchSettleTime;
         return speedReady && pitchReady;
     }
@@ -757,7 +817,7 @@ public class Shooter {
             telemetry.addLine("-- " + name + " research --");
             telemetry.addData(name + " error raw (tick/s)", "%.0f", calculator.getErrorRaw());
             telemetry.addData(name + " error filt (tick/s)", "%.0f", calculator.getErrorFiltered());
-            telemetry.addData(name + " tauV (ms)", "%.1f", calculator.getTauV() * 1000.0);
+            telemetry.addData(name + " tauV (ms)", "%.1f",calculator.getTauV() * 1000.0);
             telemetry.addData(name + " eBand (tick/s)", "%.0f", calculator.getErrorBand());
             telemetry.addData(name + " settled", calculator.isSettled());
             telemetry.addData(name + " vScale", "%.3f", calculator.getVScale());
@@ -770,6 +830,34 @@ public class Shooter {
             // 上报同名数据，避免 telemetry 包体积翻倍。
             telemetry.addData(name + " kp*step", "%.4f", calculator.getKpQuantization());
             telemetry.addData(name + " current (A)", "%.2f", getCurrent());
+
+            // ---- 掉速应对模式诊断（仅启用模式的实例，如小球） ----
+            if (params.dropModesEnabled) {
+                telemetry.addData(name + " drop mode", calculator.mode.name());
+                // 0 = 未掉速，1 = 掉速中（速度还在掉），2 = 回速中
+                telemetry.addData(name + " drop state", calculator.getDropStateCode());
+                telemetry.addData(name + " drop depth (tick/s)", "%.0f", calculator.getDropDepth());
+                telemetry.addData(name + " drop events", calculator.getDropEventCount());
+                telemetry.addData(name + " drop err raw (tick/s)", "%.0f", calculator.getDropErrorRaw());
+                telemetry.addData(name + " drop armed", calculator.isDropArmed());
+                switch (calculator.mode) {
+                    case MODE2_LOCK_DUTY:
+                        telemetry.addData(name + " lock duty active", calculator.isLockDutyActive());
+                        telemetry.addData(name + " lock duty remain (ms)",
+                                "%.0f", calculator.getDropLockRemainSec() * 1000.0);
+                        break;
+                    case MODE3_BOOST_TARGET:
+                        telemetry.addData(name + " boost on", calculator.isBoostOn());
+                        break;
+                    case MODE4_KP_SCHEDULE:
+                        // 0 = 原 kp，1 = kpAccel，2 = kpDecel
+                        telemetry.addData(name + " kp stage", calculator.getKpStage());
+                        telemetry.addData(name + " kp used", "%.5f", calculator.getKpUsed());
+                        break;
+                    default:
+                        break;
+                }
+            }
         }
     }
 }

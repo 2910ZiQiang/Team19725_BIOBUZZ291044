@@ -201,13 +201,20 @@ export class EventDetector {
     this.dropWatermark = Number.NaN;
   }
 
-  /** Feeds one telemetry sample; samples with missing values are ignored. */
+  /**
+   * Feeds one telemetry sample; samples with missing values are ignored.
+   *
+   * `dropEvents` 是机器人端的掉速计数器（`shooterSmall drop events`），只有
+   * detailed 遥测打开时才存在；缺通道时传 NaN，检测逻辑本身完全不依赖它 ——
+   * 它只是被原样收进 Sample，供事件卡/duty 卡定位「补偿触发」时刻。
+   */
   push(
     t: number,
     target: number,
     current: number,
     duty: number,
     parts?: DutyParts,
+    dropEvents: number = Number.NaN,
   ): void {
     if (
       !Number.isFinite(t) ||
@@ -246,6 +253,7 @@ export class EventDetector {
         parts !== undefined && Number.isFinite(parts.p) ? parts.p : Number.NaN,
       dutyI:
         parts !== undefined && Number.isFinite(parts.i) ? parts.i : Number.NaN,
+      dropEvents: Number.isFinite(dropEvents) ? dropEvents : Number.NaN,
     };
     this.samples.push(sample);
     this.prune(t);
@@ -355,11 +363,17 @@ export class EventDetector {
       return;
     }
 
-    // A hole in the stream makes the local extrema of the profile unreliable
-    // (the dip may have happened inside the hole), so the burst is closed at
-    // the last real sample instead of being bridged over.
+    // A hole in the stream makes the local extrema inside it unreliable (the
+    // dip may have happened while nothing was captured), so the burst is closed
+    // at the last real sample instead of being bridged over. It is NOT frozen
+    // right here: the card still owns its post window, and the first sample
+    // after the hole is often the deepest point of the NEXT ball. Freezing on
+    // the hole would cut the window exactly there -- a "1 ball" card whose chart
+    // ends on another ball's fall -- while the merge branch of scanBurst() can
+    // still pull that dip into this card.
     if (hole && this.card !== null) {
-      this.freezeCard();
+      this.card.closed = true;
+      this.card.emitAt = this.card.tEnd + POST_MS;
     }
 
     this.scanBurst(t, target, band);
@@ -373,14 +387,36 @@ export class EventDetector {
   private scanBurst(t: number, target: number, band: number): void {
     const samples = this.samples;
     const card = this.card;
+    // NOTE: a card that is merely `closed` is NOT skipped here. The chain rules
+    // can split a dip off a burst whose card is already in its post window;
+    // that dip would then be drawn inside this card's own chart window, i.e. a
+    // card captioned "1 ball" would show a second drop. The merge branch below
+    // pulls such a dip back into this card and re-opens it.
+    //
+    // The post window is only really over while no fall is still in progress at
+    // its end: a window cut in the middle of a dip would show the beginning of
+    // the NEXT ball on a card that does not count it. Such a fall is waited for
+    // (bounded by DROP_CHAIN_MAX_MS) and then merged below. `windowOver` is the
+    // "this card is done" decision, taken after the dips are known.
+    let windowOver = false;
     if (card !== null && card.closed) {
-      // the burst is frozen; only the tail of the chart is still being collected
+      const newest = samples[samples.length - 1];
       if (t >= card.emitAt) {
-        this.freezeCard();
+        if (
+          newest !== undefined &&
+          errorOf(newest) > band &&
+          t - card.tStart < DROP_CHAIN_MAX_MS
+        ) {
+          card.emitAt = t + POST_MS;
+        } else {
+          windowOver = true;
+        }
       }
-      return;
     }
     if (samples.length < 3) {
+      if (windowOver) {
+        this.freezeCard();
+      }
       return;
     }
     // The scan window is a fixed lookback, NOT anchored on the open card. Every
@@ -394,6 +430,9 @@ export class EventDetector {
       i0 += 1;
     }
     if (samples.length - i0 < 3) {
+      if (windowOver) {
+        this.freezeCard();
+      }
       return;
     }
 
@@ -407,12 +446,19 @@ export class EventDetector {
         samples[dip.peak].t > this.dropWatermark,
     );
     if (fresh.length === 0) {
+      if (windowOver) {
+        // nothing new inside the post window and no fall in progress: done
+        this.freezeCard();
+      }
       return;
     }
     // findDips() returns the tail of the dip list -- the burst that is still
     // open. If that tail now starts later than the card's own first ball, the
-    // burst the card describes is over (a new burst has started), so the card
-    // is emitted as it stands and a fresh one is opened for the new burst.
+    // chain rules split the burst. That does NOT by itself mean the card is
+    // over: the chart window of this card runs to `tEnd + POST_MS`, so a dip
+    // that lands inside it would be drawn as a second drop on a card captioned
+    // "1 ball". The window, not the chain rule, decides where the card is cut.
+    let append = false;
     if (card !== null && samples[fresh[0].peak].t > card.balls[0].peakT) {
       // R8 looks at the NEXT dip, which may have landed in the new burst: a card
       // that holds nothing but a shoulder is retracted here instead of being
@@ -429,7 +475,17 @@ export class EventDetector {
       ) {
         card.balls.length = 0;
       }
-      this.freezeCard();
+      const peakT = samples[fresh[0].peak].t;
+      // The window end is `emitAt`, which may have been pushed past `tEnd +
+      // POST_MS` while a fall was still in progress at its edge. A dip inside
+      // the window the card will actually draw belongs to this card.
+      append =
+        card.balls.length > 0 &&
+        peakT <= Math.max(card.emitAt, card.tEnd + POST_MS) &&
+        peakT - card.balls[0].peakT <= DROP_CHAIN_MAX_MS;
+      if (!append) {
+        this.freezeCard();
+      }
     }
     if (this.card === null) {
       const lead = Math.max(i0, fresh[0].peak - 1);
@@ -440,12 +496,37 @@ export class EventDetector {
       return;
     }
 
-    open.balls = fresh.map((dip) => ({
-      peakT: samples[dip.peak].t,
-      endT: samples[dip.end].t,
-    }));
+    // Dips already on the card stay: `fresh` is rebuilt from a lookback window
+    // on every packet and, after a chain split, only holds the newer part of
+    // the burst.
+    const known = append
+      ? open.balls[open.balls.length - 1].peakT
+      : Number.NEGATIVE_INFINITY;
+    const added = fresh
+      .map((dip) => ({
+        peakT: samples[dip.peak].t,
+        endT: samples[dip.end].t,
+      }))
+      .filter((ball) => ball.peakT > known);
+    if (append) {
+      // the new ball moved the end of the burst, so the post window and the
+      // "is it over" decision below have to be taken again from scratch
+      open.closed = false;
+      open.emitAt = Number.POSITIVE_INFINITY;
+      open.balls = open.balls.concat(added);
+    } else {
+      open.balls = added;
+    }
     open.tStart = open.balls[0].peakT;
     open.tEnd = open.balls[open.balls.length - 1].endT;
+
+    // The post window was already collected and nothing landed in it: emit now.
+    // (When a dip WAS merged above, `append` re-opened the card and the window
+    // is taken again from the new end below.)
+    if (windowOver && !append) {
+      this.freezeCard();
+      return;
+    }
 
     // The burst is over once the last ball has recovered: either the wheel has
     // been back at speed for DROP_CHAIN_CLOSE_MS (so nothing else is coming),
@@ -705,6 +786,22 @@ export class EventDetector {
     if (samples.length < 2) {
       return;
     }
+    // A fall that never resolved inside the window is the beginning of another
+    // ball: either it is still in progress, or the stream broke (hole) right
+    // after it so no dip could ever be completed. Either way its frames must not
+    // be part of THIS card -- a card captioned "1 ball" would otherwise show a
+    // second drop. Everything after the last reported ball that is still out of
+    // band is therefore cut off the tail of the window.
+    const lastBallEnd = card.balls[card.balls.length - 1].endT;
+    let tail = samples.length;
+    while (
+      tail > 2 &&
+      samples[tail - 1].t > lastBallEnd &&
+      errorOf(samples[tail - 1]) > card.band
+    ) {
+      tail -= 1;
+    }
+    samples.length = tail;
     // everything up to the last reported ball is history: it must not be
     // recognised a second time when the ring buffer still holds it
     this.dropWatermark = card.balls[card.balls.length - 1].peakT;

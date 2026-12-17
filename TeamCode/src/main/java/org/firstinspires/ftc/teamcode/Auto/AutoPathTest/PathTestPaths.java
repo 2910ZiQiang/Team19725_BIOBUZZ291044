@@ -58,25 +58,26 @@ import org.firstinspires.ftc.teamcode.RoadRunner.MecanumDrive;
  * 所有局部坐标都是相对起点位置的<b>世界轴对齐</b>偏移，不随起始航向旋转
  * （起始航向只影响开头的对齐转向）。
  */
+@com.acmerobotics.dashboard.config.Config
 public final class PathTestPaths {
 
     /** 路径局部包络（相对起点）的最小 X，英寸。spline 的菱形会向左探出 17.5 in。 */
-    public static final double ENVELOPE_MIN_X = -18.0;
+    public static double ENVELOPE_MIN_X = -18.0;
     /** 路径局部包络（相对起点）的最大 X，英寸。 */
-    public static final double ENVELOPE_MAX_X = 24.0;
+    public static double ENVELOPE_MAX_X = 24.0;
     /** 路径局部包络（相对起点）的最小 Y，英寸。 */
-    public static final double ENVELOPE_MIN_Y = -16.0;
+    public static double ENVELOPE_MIN_Y = -16.0;
     /** 路径局部包络（相对起点）的最大 Y，英寸。{@code turn} 会走到 +12 in。 */
-    public static final double ENVELOPE_MAX_Y = 12.0;
+    public static double ENVELOPE_MAX_Y = 12.0;
 
     /** 机身外接圆半径，英寸（与 {@code Drawing.drawRobot} 的 9 in 一致）。 */
-    public static final double ROBOT_HALF_IN = 9.0;
+    public static double ROBOT_HALF_IN = 9.0;
 
     /** 四分之一场地边长，英寸（整场 144 in 的一半）。 */
-    public static final double QUARTER_FIELD_IN = 72.0;
+    public static double QUARTER_FIELD_IN = 72.0;
 
     /** 判定"航向已对齐"的阈值，弧度。 */
-    private static final double ALIGN_EPS = Math.toRadians(0.5);
+    public static double ALIGN_EPS = Math.toRadians(0.5);
 
     /**
      * 轨迹构建器工厂：把 {@code MecanumDrive::actionBuilder} 抽象出来，

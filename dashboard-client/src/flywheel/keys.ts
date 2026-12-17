@@ -1,4 +1,4 @@
-import { FLAT_DUTY_KEYS, FLAT_KEYS, FLAT_SIDE_HINT_KEYS, KEY_CANDIDATES } from './constants';
+import { DROP_EVENTS_KEYS, FLAT_DUTY_KEYS, FLAT_KEYS, FLAT_SIDE_HINT_KEYS, KEY_CANDIDATES } from './constants';
 import type { FlywheelSide } from './types';
 
 export type ResolvedKeys = {
@@ -9,6 +9,8 @@ export type ResolvedKeys = {
   ff?: string;
   p?: string;
   i?: string;
+  /** 掉速次数计数器（机器人端真值，可能整条通道都不存在） */
+  dropEvents?: string;
 };
 
 /** Returns the first candidate caption that is actually present in a packet. */
@@ -62,6 +64,8 @@ export function resolveKeys(
     ff: firstPresent(data, candidates.ff),
     p: firstPresent(data, candidates.p),
     i: firstPresent(data, candidates.i),
+    // 只有设备键这条路有掉速计数器；它可能整条缺失（detailed 未开），此时为 undefined
+    dropEvents: firstPresent(data, DROP_EVENTS_KEYS[side]),
   };
   if (device.target !== undefined || device.current !== undefined) {
     return device;

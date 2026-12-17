@@ -15,17 +15,25 @@ import java.util.List;
  * 在 FTC Dashboard 的 "Field" 视图上绘制机器人<b>实际走过的轨迹</b>、当前位姿箭头，
  * 并把前进/横移/角速度（体坐标系与场坐标系）写入遥测 packet。
  *
- * <p>所有 OpMode 的 <b>唯一调用入口</b>是 {@code RobotPosition.update()} 末尾的
- * {@link #publish(Pose2d, PoseVelocity2d, double, double)}；因此一旦接入，
- * 所有自动 / 手动 OpMode（只要每帧调用 {@code RobotPosition.getInstance().update()}）
- * 都会自动在 Dashboard 上看到相同的轨迹与速度数据，无需在每个 OpMode 内重复写。
+ * <p><b>两种使用模式</b>：
+ * <ol>
+ *   <li><b>自动 publish 模式</b>（比赛程序）：由 {@code RobotPosition.update()} 末尾的
+ *       {@link #publish(Pose2d, PoseVelocity2d, double, double)} 每帧统一发送 ——
+ *       所有走 RobotPosition 的 OpMode 自动覆盖，无需在每个 OpMode 内重复写；</li>
+ *   <li><b>手工 packet 模式</b>（AutoTestBase）：调用方自己在主循环里统一构造 TelemetryPacket，
+ *       先 {@link #recordTrail(Pose2d)} 记录轨迹点，再 {@link #drawTrail(Canvas)} 画到同一个
+ *       Canvas 上，最后自己 sendTelemetryPacket() —— 适合把规划轨迹、实际轨迹、当前机器人
+ *       合并到同一帧 overlay 中（避免 RobotPosition.update() 末尾的 publish 再发一个 packet
+ *       造成叠加冲突）。</li>
+ * </ol>
  *
  * <h3>Overlay 图层约定</h3>
  * <ul>
  *   <li><b>灰色 polyline</b>：本类画的<b>实际走过的轨迹</b>（最近 150 帧 ≈ 3 s）</li>
- *   <li><b>黑色圆 + 箭头</b>：本类画的<b>当前机器人位姿</b></li>
- *   <li><b>其他颜色 polyline</b>：Road Runner {@code TrajectoryAction} 画的
- *       <b>规划轨迹</b>（轨迹段内部自己发，与本类并存不冲突）</li>
+ *   <li><b>黑色圆 + 箭头</b>：本类画的<b>当前机器人位姿</b>（仅 publish 模式；
+ *       手工 packet 模式下由调用方自己画，颜色自由）</li>
+ *   <li><b>其他颜色 polyline</b>：Road Runner {@code TrajectoryAction#preview} 画的
+ *       <b>规划轨迹</b> —— 与本类并存不冲突</li>
  * </ul>
  */
 public final class DashboardFieldPublisher {
@@ -44,10 +52,23 @@ public final class DashboardFieldPublisher {
     private DashboardFieldPublisher() {
     }
 
-    /** 清空轨迹缓存（每次 RobotPosition 重新 init 时调用，防止上一局残留） */
+    /**
+     * 清空轨迹缓存（每次 RobotPosition 重新 init 时调用，防止上一局残留），
+     * 并主动清屏：发送一个仅含空 overlay 的 TelemetryPacket，
+     * 让 FTC Dashboard Field 视图立即覆盖上一局残留画面。
+     *
+     * <p>为什么需要主动清屏：Dashboard Field 只持有"最后一个 packet 的 overlay"。
+     * 如果一个 OpMode（如 AutoFullFeatured）跑完留下灰色轨迹，然后切到下一个 OpMode，
+     * 在新 OpMode START 前 Dashboard 会一直显示旧轨迹 —— reset() 只清 trail 列表但不发 packet，
+     * 所以残留画面要等新 OpMode 的第一帧才会被覆盖。主动清屏可以消除这段残留窗口。
+     */
     public static void reset() {
         trail.clear();
         lastTrailPose = null;
+        FtcDashboard dashboard = FtcDashboard.getInstance();
+        if (dashboard != null) {
+            dashboard.sendTelemetryPacket(new TelemetryPacket());
+        }
     }
 
     /**

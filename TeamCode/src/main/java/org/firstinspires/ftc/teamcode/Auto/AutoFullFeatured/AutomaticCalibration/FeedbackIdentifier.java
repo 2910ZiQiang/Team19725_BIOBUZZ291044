@@ -40,14 +40,15 @@ package org.firstinspires.ftc.teamcode.Auto.AutoFullFeatured.AutomaticCalibratio
  *
  * <p>本类纯静态、无硬件依赖，可直接在 JVM 单元测试中用构造数据验证。
  */
+@com.acmerobotics.dashboard.config.Config
 public final class FeedbackIdentifier {
 
     /** 超调量小于该值即视为「无超调」，走上升时间回退路径。 */
     public static final double NO_OVERSHOOT_EPS = 0.01;
     /** ζ_meas 上限：避免 ζ→1 时 √(1−ζ²)→0 导致 ωn 发散。 */
-    public static final double ZETA_MAX = 0.95;
+    public static double ZETA_MAX = 0.95;
     /** ζ_meas 下限：避免 ln(M_p) 过大导致 ωn 异常。 */
-    public static final double ZETA_MIN = 0.05;
+    public static double ZETA_MIN = 0.05;
 
     private FeedbackIdentifier() {
     }

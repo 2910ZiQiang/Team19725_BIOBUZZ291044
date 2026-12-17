@@ -53,7 +53,19 @@ public class GoToNearestShootAreaAvoidHiveAction extends HiveRouteAction {
      * @param goal      预瞄准的单个球门目标点
      */
     static Pose2d nearestShootAreaTargetPose(TeamColor teamColor, Pose2d goal) {
-        ConvexPolygon area = shootArea(teamColor, currentShootAreaIndex(teamColor));
+        return nearestShootAreaTargetPose(teamColor, currentShootAreaIndex(teamColor), goal);
+    }
+
+    /**
+     * 指定 areaIndex 而非就近选择的版本。
+     * 用于调用方已按 HIVE 抬升侧等规则决定好目标发射区的场景。
+     *
+     * @param teamColor 队伍颜色
+     * @param areaIndex 目标发射区域序号（{@link HiveRouteAction#FIRST} / {@link HiveRouteAction#SECOND}）
+     * @param goal      预瞄准的单个球门目标点
+     */
+    static Pose2d nearestShootAreaTargetPose(TeamColor teamColor, int areaIndex, Pose2d goal) {
+        ConvexPolygon area = shootArea(teamColor, areaIndex);
         Pose2d current = RobotPosition.getInstance().getPose2d();
         Vector2D nearest = area.NearestVectorFrom(current.position.x, current.position.y);
         double x = current.position.x + nearest.getX();

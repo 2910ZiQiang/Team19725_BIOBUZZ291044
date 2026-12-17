@@ -6,7 +6,7 @@ import {
   DUTY_KS_COLOR,
   DUTY_P_COLOR,
 } from './constants';
-import { ballColor, ballMark, spanColor } from './eventChart';
+import { ballColor, ballMark, spanColor, triggerLegendMarks, triggerMarks } from './eventChart';
 import type { FlywheelEvent } from './types';
 
 /**
@@ -148,6 +148,9 @@ export function drawDutyChart(
     xTickFormat: (value) => `${((value - event.tStart) / 1000).toFixed(2)}s`,
     spans,
     refLines,
+    // 与事件卡同一套触发时刻，两张卡才能上下对齐着看
+    timeMarks: triggerMarks(event),
     legend: true,
+    legendExtra: triggerLegendMarks(event),
   });
 }

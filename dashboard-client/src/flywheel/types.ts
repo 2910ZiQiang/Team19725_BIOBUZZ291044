@@ -20,6 +20,14 @@ export type Sample = {
   dutyP: number;
   /** duty composition: integral term */
   dutyI: number;
+  /**
+   * Robot-side drop counter (`shooterSmall drop events`, sent only while
+   * `Shooter.telemetryDetailed` is on). It is incremented by the flywheel
+   * controller on the very frame it decides to compensate a drop, which makes
+   * the increment frame the ground truth of the compensation trigger.
+   * NaN when the robot does not publish the caption at all.
+   */
+  dropEvents: number;
 };
 
 /** Duty composition of one sample (feed-forward + PID), NaN when not published. */

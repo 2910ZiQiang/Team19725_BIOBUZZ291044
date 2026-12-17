@@ -60,7 +60,7 @@
 
 | Action | 在 AutoRoutine 中的用途 |
 |--------|------------------------|
-| `AutoAimAction(MecanumDrive, Turret)` | 底盘不动、炮台自动瞄准并扣扳机（一发）；用于开局连发与每轮发射 |
+| `AutoAimAction(MecanumDrive, Turret turretBig, Turret turretSmall)` | 底盘不动、炮台自动瞄准并扣扳机（一发；大球仅预载、小球发射）；用于开局连发与每轮发射 |
 | `EatAction(Sweeper)` | 底盘原地不动，集球器吃球（默认 2.5 s）后停转 |
 | `GoToStopPose(MecanumDrive, Pose2d)` | 前往固定停靠位姿并停车；T-3s 或路线跑完时使用 |
 | `HiveRouteAction.shovelLeadMs` / `shovelDue(Pose2d)` | `RoutineMoveAction` 的提前放铲判据（静态成员，Dashboard 可调） |
@@ -68,12 +68,31 @@
 
 ## OpMode 一览
 
-| OpMode | group | 状态数 | 说明 |
-|--------|-------|--------|------|
-| `AutoRedRoutine` | `AutoRoutine` | 7 | 红队规定路线：吃球 1 → 发射 → 吃球 2 → 发射 → 停靠 |
-| `AutoBlueRoutine` | `AutoRoutine` | 7 | 蓝队同上 |
-| `AutoRedTakeGroundball` | `AutoRoutine` | 10 | 红队在 7 状态路线**之后**追加地面吸球阶段 |
-| `AutoBlueTakeGroundball` | `AutoRoutine` | 10 | 蓝队同上 |
+### A. 完整规定路线（吃球 + 发射 + 可选地面吸球）
+
+| OpMode | 起始位姿 | 状态数 | 说明 |
+|--------|---------|--------|------|
+| `AutoRedRoutine` | `startPoseRed` (-41.3, -55, 0) | 7 | 红队规定路线：吃球 1 → 发射 → 吃球 2 → 发射 → 停靠 |
+| `AutoBlueRoutine` | `startPoseBlue` (-41.3, 55, 0) | 7 | 蓝队同上 |
+| `AutoRedRoutineMirrorY` | `startPoseRedMirrorY` (41.3, -55, π) | 7 | 红队 · y 轴镜像起点（原起点 x 取反） |
+| `AutoBlueRoutineMirrorY` | `startPoseBlueMirrorY` (41.3, 55, π) | 7 | 蓝队 · y 轴镜像起点 |
+| `AutoRedRoutineHiveAlign` | `startPoseRed` (-41.3, -55, 0) | 7 | 红队规定路线 + **HIVE 抬升侧对齐**：每次 TO_SHOOT_2 后校验抬升侧，不同侧则经 Hive 换区 |
+| `AutoBlueRoutineHiveAlign` | `startPoseBlue` (-41.3, 55, 0) | 7 | 蓝队同上（取球点用 EatPoint1Blue/2Blue） |
+| `AutoRedRoutineMirrorYHiveAlign` | `startPoseRedMirrorY` (41.3, -55, π) | 7 | 红队 · y 轴镜像起点 + HIVE 抬升侧对齐 |
+| `AutoBlueRoutineMirrorYHiveAlign` | `startPoseBlueMirrorY` (41.3, 55, π) | 7 | 蓝队 · y 轴镜像起点 + HIVE 抬升侧对齐 |
+| `AutoRedTakeGroundball` | `startPoseRed` | 10 | 红队完整路线 + 地面吸球 |
+| `AutoBlueTakeGroundball` | `startPoseBlue` | 10 | 蓝队同上 |
+| `AutoRedTakeGroundballMirrorY` | `startPoseRedMirrorY` | 10 | 红队 · y 轴镜像起点 + 地面吸球 |
+| `AutoBlueTakeGroundballMirrorY` | `startPoseBlueMirrorY` | 10 | 蓝队 · y 轴镜像起点 + 地面吸球 |
+
+### B. 极简自动（原地发射 + 待机 + 最后 3s 停靠）
+
+| OpMode | 起始位姿 | 状态数 | 说明 |
+|--------|---------|--------|------|
+| `AutoRedShootAndPark` | `startPoseRed` | 4 | 红队极简：START 后等待 `SHOOT_DELAY_MS` → 原地连发 `START_SHOTS` → 待机 → T-3s 停靠 |
+| `AutoBlueShootAndPark` | `startPoseBlue` | 4 | 蓝队同上 |
+| `AutoRedShootAndParkMirrorY` | `startPoseRedMirrorY` | 4 | 红队 · y 轴镜像起点 |
+| `AutoBlueShootAndParkMirrorY` | `startPoseBlueMirrorY` | 4 | 蓝队 · y 轴镜像起点 |
 
 ---
 
@@ -94,7 +113,7 @@ START_SHOOT ──(发完 START_SHOTS 或开局关闭)──> TO_EAT ──> EAT
 | `EATING` | `EatAction(sweeper)` | `TO_SHOOT_2` |
 | `TO_SHOOT_2` | 按 `AREA_CYCLE_MODE` / `SECOND_CYCLE_FIRST_AREA` 选第一或第二发射区域的固定点，`RoutineMoveAction(..., null)` | `AIM` |
 | `AIM` | `AutoAimAction`；`round==1` 时置 `round=2` 并回到取球流程，否则进入停靠 | `TO_EAT` / `PARKING` |
-| `PARKING` | 首次进入调用 `startParking()`（`clear()` 后投 `GoToStopPose`），已停靠则结束 | `STOP` |
+| `PARKING` | `raiseShovelIfNotUp()` + **炮台回正**（`turret.update(0 rad, pitchBig=31.25°, pitchSmall=53.4°, speed=0, trigger=false)`：yaw 朝车头、两炮最低收纳仰角、飞轮停、扳机关）；首次进入 `startParking()`（投 `GoToStopPose`） | `STOP` |
 | `STOP` | 退出主循环 | — |
 
 **位姿计算**（均为固定值，不做就近选点）：
@@ -107,6 +126,44 @@ START_SHOOT ──(发完 START_SHOTS 或开局关闭)──> TO_EAT ──> EAT
 
 **提前停靠**：主循环每帧计算 `remainingMs`，当 ≤ `HypParams.PARK_TIME_THRESHOLD_MS` 时
 `startParking()`：`actionRunner.clear()` + `GoToStopPose(drive, stopPose)`，丢弃未完成的路线。
+
+### HiveAlign 变体（`Auto*RoutineHiveAlign` / `*MirrorYHiveAlign`）
+
+与上表状态机**完全一致**，唯一差异是在**前往发射区之前**增加一步 **HIVE 抬升侧对齐检查**。
+**MirrorY 变体在开局 `TO_SHOOT_1` 和中段 `TO_SHOOT_2` 两处都检查**；
+非 MirrorY 变体只在中段 `TO_SHOOT_2` 检查（开局是原地发射，与 HIVE 侧无关）。
+
+```
+TO_SHOOT_2（MirrorY 还有 TO_SHOOT_1）
+ ├─ 按 AREA_CYCLE_MODE / SECOND_CYCLE_FIRST_AREA 算出 plannedAreaIndex (FIRST / SECOND)
+ ├─ 读 RobotPosition.getInstance().isGoalDown()
+ ├─ correctAreaIndex = correctAreaIndex(teamColor, goalDown)   // 抬升侧对应发射区序号
+ ├─ plannedAreaIndex == correctAreaIndex？
+ │     YES ── RoutineMoveAction(teamColor, fixedShootPose(plannedArea), null)  → AIM
+ │     NO  ── GoToNearestShootAreaViaHiveAction(team, hiveAlignedGoal, correctAreaIndex, sweeper)  → AIM
+ └─ currentState = AIM
+```
+
+**`correctAreaIndex(team, goalDown)` 映射**（HIVE 抬升侧 → 应在哪个发射区序号）：
+
+| Team | `goalDown=false`（AUDIENCE_UP 抬升） | `goalDown=true`（AUDIENCE_DOWN 抬升） |
+|------|-------------------------------------|--------------------------------------|
+| RED  | `HiveRouteAction.FIRST`（ShootFirstAreaRed，打 `RedAudienceUp`） | `HiveRouteAction.SECOND`（ShootSecondAreaRed，打 `RedAudienceDown`） |
+| BLUE | `HiveRouteAction.SECOND`（ShootSecondAreaBlue，打 `BlueAudienceUp`） | `HiveRouteAction.FIRST`（ShootFirstAreaBlue，打 `BlueAudienceDown`） |
+
+**触发时机**：TO_SHOOT_2 在自动阶段中段执行（通常开始后 15-20 s），HIVE 内部 cell 已暴露，
+MT1Localizer 能读到准确侧；之后 MIDDLE 状态滞回保持该侧，`isGoalDown()` 稳定。
+TO_SHOOT_1 在 MirrorY 变体中开局立即执行——此时 HIVE 内部 cell 可能还没暴露，
+若 MT1Localizer 返回 MIDDLE 则 `isGoalDown()` 保持初始化默认值（红方 AudienceUp，蓝方 AudienceDown）。
+
+**关键：GoToNearestShootAreaViaHiveAction 新增 `areaIndex` 参数的构造**：
+
+原构造 `(team, goal, sweeper)` **内部按当前位姿就近选发射区**（`currentShootAreaIndex`），
+`goal` 只用来算 heading 不决定发射区——**不适合 HIVE 对齐场景**。
+
+新增的 `(team, goal, areaIndex, sweeper)` 构造**按调用方指定的 areaIndex 选目标发射区**，
+目标位姿由 `nearestShootAreaTargetPose(teamColor, areaIndex, goal)` 计算，
+routeTargetAreaIndex 也正确传入 HiveRouteAction 构造。
 
 ## 2. 状态机（10 状态：`AutoRedTakeGroundball` / `AutoBlueTakeGroundball`）
 
@@ -128,7 +185,8 @@ START_SHOOT ──(发完 START_SHOTS 或开局关闭)──> TO_EAT ──> EAT
 
 | 参数 | 红队 | 蓝队 | 用途 |
 |------|------|------|------|
-| `startPoseRed/Blue` | `(-41.3, -55, 0)` | `(-41.3, 55, 0)` | 起始位姿 / 定位初始化 |
+| `startPoseRed/Blue` | `(-41.3, -55, 0)` | `(-41.3, 55, 0)` | 默认起始位姿 / 定位初始化 |
+| `startPoseRedMirrorY/BlueMirrorY` | `(41.3, -55, π)` | `(41.3, 55, π)` | y 轴镜像起始位姿（`x↦-x`, y 不变, `heading↦π-heading`） |
 | `StopPoseRed/Blue` | `(0, -24, π)` | `(0, 24, π)` | 固定停靠位姿 |
 | `RedAudienceUp` / `BlueAudienceUp` | `(17.7, -12.75, 0)` | `(17.7, 12.75, 0)` | 固定预瞄准球门（规定路线不动态切换） |
 | `EatPoint1` / `EatPoint2` | `(24, -72)` / `(-72, -24)` | 同左（两队共用） | 取球点 1 / 2（`Vector2D`） |
@@ -202,3 +260,40 @@ init 阶段遥测实时显示三项当前值；`AutoStartOptions.reset()` 每局
 | 两次循环**结束** | `PARKING` |
 
 > 吸球（`TAKE_GROUNDBALL` / `SWEEPING`）与吃球（`EATING`）保持原铲位。
+
+## 9. 状态机（4 状态：`*ShootAndPark` 极简自动）
+
+```
+  IDLE ──(matchMs >= SHOOT_DELAY_MS && 还有球 && 未关)──> SHOOTING ──(AutoAimAction 结束)──> IDLE
+  ▲                                                                                                │
+  └──────────── remainingMs <= 3s ──────▶ PARKING ── GoToStopPose ──▶ STOP ◀─────────────────────┘
+```
+
+| 状态 | 动作 | 下一状态 |
+|------|------|---------|
+| `IDLE` | 待机；到达发射时间且还有球时投 `AutoAimAction`，`shotsFired++` | `SHOOTING` / 保持 |
+| `SHOOTING` | `AutoAimAction` 结束后立即回 `IDLE`（继续下一发） | `IDLE` |
+| `PARKING` | **炮台回正**（`turret.updateStow()`：yaw 朝车头、两炮机械最低收纳仰角、飞轮停、扳机关；停靠调度后主循环每帧也会自动下发）+ `actionRunner.clear()` + `GoToStopPose(drive, stopPose)`（只执行一次） | `STOP` |
+| `STOP` | 退出主循环 | — |
+
+**特点：** 全程**不移动底盘**（仅炮台原地旋转瞄准），极简路径规划，适合只需首发 + 保底停靠的场况。
+- `SHOOT_DELAY_MS`：START 后延迟多久才开始发射（默认 5000 ms）
+- `gamepad1.X`（waitForStart 前）：关闭自动发射 → 跳过 `SHOOTING`，直接 `IDLE` 到 T-3s 停靠
+- T-3s 判定复用 `HypParams.PARK_TIME_THRESHOLD_MS`（与完整路线相同）
+
+## 10. y 轴镜像起点约定
+
+所有 `*MirrorY` OpMode 与对应非镜像版本**执行流程、目标点、逻辑 100% 相同**，
+唯一区别是**起始位姿**为原起点的 y 轴镜像：
+
+| 原起点 | y 轴镜像起点 | 变换公式 |
+|--------|------------|---------|
+| `(-41.3, -55, 0)` (红) | `(41.3, -55, π)` | `x ↦ -x, y 不变, heading ↦ π - heading` |
+| `(-41.3, 55, 0)` (蓝) | `(41.3, 55, π)` | 同上 |
+
+该约定与 `HypParams.java` 注释（L68-69 红队 First→SecondArea y 轴镜像）一致。
+
+**镜像起点不影响：**
+- `TeamColor` 选择（红队仍走 `*Red` 目标区域，蓝队仍走 `*Blue` 目标区域）
+- `HiveRoutePlanner.waypoints()` 绕开 Hive 的外侧车道逻辑（起点在场地右侧也能正确规划）
+- `fixedGoal` 固定球门方向（由 TeamColor 决定，与起点无关）
