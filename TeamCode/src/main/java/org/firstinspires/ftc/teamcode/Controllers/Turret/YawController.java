@@ -5,11 +5,11 @@ import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.hardware.Servo;
 
 import org.firstinspires.ftc.robotcore.external.Telemetry;
-import org.firstinspires.ftc.teamcode.Processors.Sensors.AnalogEncoder;
+import org.firstinspires.ftc.teamcode.Processors.Sensors.Potentiometer;
 import org.firstinspires.ftc.teamcode.utility.Vector2D;
 
 /**
- * 平转机构控制器（单侧）：舵机位置直写 + 绝对模拟编码器反馈到位判定。
+ * 平转机构控制器（单侧）：舵机位置直写 + 电位器反馈到位判定。
  *
  * <p><b>角度约定</b>：yaw = 0 表示炮台朝向车头方向，逆时针为正。目标会被钳制到
  * ±{@link #yawRange} 内，避免撞机械限位。
@@ -18,7 +18,7 @@ import org.firstinspires.ftc.teamcode.utility.Vector2D;
  * <ul>
  *   <li>目标角度 → 舵机位置：{@code rawPos = servoZeroPos + targetYaw / servoRadPerPos}，
  *       再钳到 {@code [servoMinPos, servoMaxPos]}；</li>
- *   <li>编码器 → 实测角度：{@code measuredYaw = normalizeAngle(encoderDir *
+ *   <li>电位器 → 实测角度：{@code measuredYaw = normalizeAngle(encoderDir *
  *       (encAngle - encoderZeroRad) / encoderRadPerYaw)}；</li>
  *   <li>到位误差：{@code error = normalizeAngle(targetYaw - measuredYaw)}。</li>
  * </ul>
@@ -26,7 +26,7 @@ import org.firstinspires.ftc.teamcode.utility.Vector2D;
  * <p><b>位置保持</b>：舵机每帧接收位置指令并在内部保持；{@link #stop()} 只清状态、
  * 不再写位置（舵机保持最后指令）。
  *
- * <p>用法：每帧调用一次 {@link #update(double)}，返回编码器判定的到位状态。
+ * <p>用法：每帧调用一次 {@link #update(double)}，返回电位器判定的到位状态。
  */
 @Config
 public class YawController {
@@ -57,36 +57,36 @@ public class YawController {
     public static double smallServoMinPos = 0.0;
     public static double smallServoMaxPos = 1.0;
 
-    /** yaw = 0 时的编码器角度（rad，[0, 2π)） */
+    /** yaw = 0 时的电位器角度（rad，[0, 2π)） */
     public static double bigEncoderZeroRad = 0.0;
     public static double smallEncoderZeroRad = 0.0;
 
     /**
-     * 传动比：编码器转过角度 / 炮台实际转过角度。
+     * 传动比：电位器转过角度 / 炮台实际转过角度。
      * 约束：{@code |ratio * yawRange| ≤ π}，否则多圈卷绕产生歧义。
      */
     public static double bigEncoderRadPerYaw = 1.0;
     public static double smallEncoderRadPerYaw = 1.0;
 
-    /** 编码器方向（±1） */
+    /** 电位器方向（±1） */
     public static double bigEncoderDir = 1.0;
     public static double smallEncoderDir = 1.0;
 
-    /** 大炮台编码器标定电压（白：min/max） */
+    /** 大炮台电位器标定电压（白：min/max） */
     public static double bigEncVoltMin = 0.014;
     public static double bigEncVoltMax = 3.239;
 
-    /** 小炮台编码器标定电压（蓝：min/max） */
+    /** 小炮台电位器标定电压（蓝：min/max） */
     public static double smallEncVoltMin = 0.013;
     public static double smallEncVoltMax = 3.236;
 
-    /** AnalogEncoder 内置角度 EMA 系数 */
+    /** Potentiometer 内置角度 EMA 系数 */
     public static double encoderAlpha = 0.8;
 
     /** 目标死区（弧度）：小于该变化不下发新舵机位置，防舵机高频抖动 */
     public static double targetDeadbandRad = 0.005;
 
-    /** 到位判据：|目标 − 编码器实测| ≤ 该值 */
+    /** 到位判据：|目标 − 电位器实测| ≤ 该值 */
     public static double onTargetToleranceRad = 0.03;
 
     /** 连续满足容差的帧数（消抖）后才判到位 */
@@ -96,7 +96,7 @@ public class YawController {
 
     public final Turret.Side side;
     public final Servo servo;
-    public final AnalogEncoder encoder;
+    public final Potentiometer encoder;
 
     private final Telemetry telemetry;
 
@@ -106,9 +106,9 @@ public class YawController {
     private double heldTargetYaw = Double.NaN;
     /** 最近一次下发的舵机位置 */
     private double servoPos = 0;
-    /** 最近一次采样的编码器角度（rad，已滤波） */
+    /** 最近一次采样的电位器角度（rad，已滤波） */
     private double encoderAngle = 0;
-    /** 最近一次由编码器换算出的实测 yaw（rad） */
+    /** 最近一次由电位器换算出的实测 yaw（rad） */
     private double measuredYaw = 0;
     /** 最近一次到位误差（rad） */
     private double error = 0;
@@ -122,17 +122,17 @@ public class YawController {
         this.side = side;
         boolean big = (side == Turret.Side.BIG);
         this.servo = hardwareMap.get(Servo.class, big ? SERVO_BIG : SERVO_SMALL);
-        this.encoder = new AnalogEncoder(hardwareMap, big ? ENCODER_BIG : ENCODER_SMALL,
+        this.encoder = new Potentiometer(hardwareMap, big ? ENCODER_BIG : ENCODER_SMALL,
                 big ? bigEncVoltMin : smallEncVoltMin,
                 big ? bigEncVoltMax : smallEncVoltMax,
                 encoderAlpha);
     }
 
     /**
-     * 每帧调用一次：钳制目标 → 换算并写舵机位置 → 采样编码器 → 到位判定。
+     * 每帧调用一次：钳制目标 → 换算并写舵机位置 → 采样电位器 → 到位判定。
      *
      * @param yaw 目标平转角（弧度，0 表示朝车头）
-     * @return 编码器判定是否到位（连续 {@link #onTargetFrames} 帧误差在容差内）
+     * @return 电位器判定是否到位（连续 {@link #onTargetFrames} 帧误差在容差内）
      */
     public boolean update(double yaw) {
         if (!Double.isFinite(yaw)) {
@@ -177,7 +177,7 @@ public class YawController {
         return onTarget;
     }
 
-    /** 编码器角度 → 炮台实测 yaw（rad，(-π, π]） */
+    /** 电位器角度 → 炮台实测 yaw（rad，(-π, π]） */
     private double encoderToYaw(double encAngle) {
         boolean big = (side == Turret.Side.BIG);
         double zero = big ? bigEncoderZeroRad : smallEncoderZeroRad;
@@ -197,7 +197,7 @@ public class YawController {
     }
 
     /**
-     * 立即采样编码器并返回实测 yaw（rad），不依赖本帧 update()。
+     * 立即采样电位器并返回实测 yaw（rad），不依赖本帧 update()。
      * 用于手动模式首帧初始化。
      */
     public double getMeasuredYaw() {
@@ -226,7 +226,7 @@ public class YawController {
         return servoPos;
     }
 
-    /** @return 最近一次采样的编码器角度（rad，[0, 2π)） */
+    /** @return 最近一次采样的电位器角度（rad，[0, 2π)） */
     public double getEncoderAngle() {
         return encoderAngle;
     }

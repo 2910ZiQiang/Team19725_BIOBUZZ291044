@@ -13,12 +13,12 @@ import org.firstinspires.ftc.teamcode.utility.AimGeometry;
 import org.firstinspires.ftc.teamcode.utility.Vector2D;
 
 /**
- * 单侧炮台控制器：一个发射器 + 一个平转舵机 + 一个绝对编码器。
+ * 单侧炮台控制器：一个发射器 + 一个平转舵机 + 一个电位器。
  *
  * <p><b>机械结构</b>：大球与小炮台为两个独立实例，分别由
  * {@link Side#BIG} / {@link Side#SMALL} 区分；每个实例各持有一个
  * {@link Shooter}（飞轮 + 俯仰舵机 + 扳机舵机）与一个 {@link YawController}
- * （平转舵机直写 + 绝对编码器反馈）。
+ * （平转舵机直写 + 电位器反馈）。
  *
  * <p><b>自动瞄准</b>：每个炮台恒指向"该炮台位置 → 球门两端点"两条方向的角平分线
  * （两端点方向夹角 180° 时取垂直于球门线段、指向场地中心所在半侧的方向），射程取沿该

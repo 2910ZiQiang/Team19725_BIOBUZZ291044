@@ -22,7 +22,7 @@ Turret.update(allowFire, preload, forceRelease)
         │     （该炮台位置 → 球门两端点方向的角平分线；180° 退化时取指向场地中心的法向）
         ├─ 射程 R = AimGeometry.rangeAlongRayToX(p_s, θ + yaw, goal.x)
         │     └─ Shooter.solveAtRange(yaw, R) → {yaw, range, pitchPos, speed, rangeValid}
-        ├─ YawController.update(yaw) → yawReady（舵机位置直写 + 绝对编码器到位判定）
+        ├─ YawController.update(yaw) → yawReady（舵机位置直写 + 电位器到位判定）
         ├─ 目标分配 resolveTarget：forceRelease > 平转不可行 > (allowFire && rangeValid) > 预载
         ├─ Shooter.updateMechanisms(speed, pitch) → mechReady
         └─ TriggerGate.update(...) → 实际扳机 + 下降沿清球道计数
@@ -132,7 +132,7 @@ $$
    兜底），`autoYawFeasible = false`、不发射；否则 `sol = Shooter.solveAtRange(targetYaw, range)`；
 6. `autoYawFeasible = |targetYaw| ≤ YawController.yawRange`；
    `chassisAimMode == true` 时改为 `targetYaw = 0`、`autoYawFeasible = true`（由底盘旋转瞄准）；
-7. `yawReady = yawController.update(targetYaw)`（舵机直写 + 编码器到位判定，见 §4）；
+7. `yawReady = yawController.update(targetYaw)`（舵机直写 + 电位器到位判定，见 §4）；
 8. `resolveTarget(shooter, sol, forceRelease, allowFire, preload)` 决定机构目标；
    `mechReady = shooter.updateMechanisms(target.speed, target.pitch)`；
 9. `canFire = autoYawFeasible && yawReady && mechReady && sol.rangeValid`；
@@ -203,7 +203,7 @@ $s^{2}\le 0$、NaN 或溢出（含系数未标定为 0）时取 $s=0$；再按 `
 
 ---
 
-## 4. 平转控制（`YawController`：舵机位置直写 + 绝对编码器反馈）
+## 4. 平转控制（`YawController`：舵机位置直写 + 电位器反馈）
 
 每个 `YawController` 对应一侧：`yawBig + encoderBig` 或 `yawSmall + encoderSmall`。
 不再有电机 PID / 前馈 / tick 换算。
@@ -221,7 +221,7 @@ pos = \operatorname{clamp}(rawPos,\ \max(0,\min(minPos,maxPos)),\ \min(1,\max(mi
 $$
 
    每帧 `servo.setPosition(pos)`，位置保持由舵机内部完成；
-4. **编码器采样**：`encoder.setAlpha(encoderAlpha)` 后 `encoder.update()`（内置电压→[0,2π)
+4. **电位器采样**：`encoder.setAlpha(encoderAlpha)` 后 `encoder.update()`（内置电压→[0,2π)
    →环绕展开增量→EMA 滤波）；换算实测角：
 
 $$
@@ -298,12 +298,12 @@ $$
 | `bigServoZeroPos` / `smallServoZeroPos` | 0.5 / 0.5 | 炮台 yaw=0 时的舵机位置 |
 | `bigServoRadPerPos` / `smallServoRadPerPos` | π / π | 每 1.0 舵机位置对应的炮台转角（rad，符号含方向） |
 | `bigServoMinPos/MaxPos`、`smallServoMinPos/MaxPos` | 0.0 / 1.0 | 舵机允许位置区间（机械限位保护） |
-| `bigEncoderZeroRad` / `smallEncoderZeroRad` | 0.0 / 0.0 | 炮台 yaw=0 时的编码器角度（rad，[0,2π)） |
-| `bigEncoderRadPerYaw` / `smallEncoderRadPerYaw` | 1.0 / 1.0 | 传动比 = 编码器转角 / 炮台转角；约束 `\|ratio·yawRange\| ≤ π` |
-| `bigEncoderDir` / `smallEncoderDir` | 1.0 / 1.0 | 编码器方向（±1） |
-| `bigEncVoltMin/Max` | 0.014 / 3.239 | 大炮台编码器标定电压（白） |
-| `smallEncVoltMin/Max` | 0.013 / 3.236 | 小炮台编码器标定电压（蓝） |
-| `encoderAlpha` | 0.8 | `AnalogEncoder` 内置角度 EMA 系数 |
+| `bigEncoderZeroRad` / `smallEncoderZeroRad` | 0.0 / 0.0 | 炮台 yaw=0 时的电位器角度（rad，[0,2π)） |
+| `bigEncoderRadPerYaw` / `smallEncoderRadPerYaw` | 1.0 / 1.0 | 传动比 = 电位器转角 / 炮台转角；约束 `\|ratio·yawRange\| ≤ π` |
+| `bigEncoderDir` / `smallEncoderDir` | 1.0 / 1.0 | 电位器方向（±1） |
+| `bigEncVoltMin/Max` | 0.014 / 3.239 | 大炮台电位器标定电压（白） |
+| `smallEncVoltMin/Max` | 0.013 / 3.236 | 小炮台电位器标定电压（蓝） |
+| `encoderAlpha` | 0.8 | `Potentiometer` 内置角度 EMA 系数 |
 | `targetDeadbandRad` | 0.005 rad | 目标死区，防舵机高频抖动 |
 | `onTargetToleranceRad` | 0.03 rad | 到位位置容差（≈1.7°） |
 | `onTargetFrames` | 3 | 到位去抖帧数 |
@@ -376,7 +376,7 @@ $$
 
 ## 7. 标定顺序（推荐）
 
-1. **平转标定**：`TurretPanCalibration` 标定舵机零位/每位置弧度、编码器零位/传动比/方向与安全限位，
+1. **平转标定**：`TurretPanCalibration` 标定舵机零位/每位置弧度、电位器零位/传动比/方向与安全限位，
    回填 `YawController` 静态默认值（步骤见类 Javadoc 与 `TurretGuide.md` §9 第 1 步）；
 2. **俯仰表 M3 / M6**：用 `PitchInterpCalibration` 逐点记录“舵机位置 → 实测仰角”；
 3. **采样本**：`AimModelCalibrationTuner` 在不同射程/仰角/转速下打点，导出 CSV；

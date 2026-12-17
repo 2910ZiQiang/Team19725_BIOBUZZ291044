@@ -9,11 +9,11 @@ import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.hardware.Servo;
 
 import org.firstinspires.ftc.teamcode.Controllers.Turret.YawController;
-import org.firstinspires.ftc.teamcode.Processors.Sensors.AnalogEncoder;
+import org.firstinspires.ftc.teamcode.Processors.Sensors.Potentiometer;
 import org.firstinspires.ftc.teamcode.utility.Vector2D;
 
 /**
- * 炮台平转标定测试（双舵机 + 双绝对编码器，不实例化完整 Turret）。
+ * 炮台平转标定测试（双舵机 + 双电位器，不实例化完整 Turret）。
  *
  * <p><b>Dashboard 参数</b>：{@link #bigTestPos} / {@link #smallTestPos}（0..1，每帧写入对应舵机）。
  * 手柄一操左/右摇杆 X 可微调并回写这两个静态字段。
@@ -21,9 +21,9 @@ import org.firstinspires.ftc.teamcode.utility.Vector2D;
  * <p><b>标定步骤</b>：
  * <ol>
  *   <li>小幅摆动找到 yaw = 0 的舵机位置 → 填对应 {@code bigServoZeroPos / smallServoZeroPos}，
- *       读该处编码器角 → 填 {@code bigEncoderZeroRad / smallEncoderZeroRad}；</li>
- *   <li>给一侧舵机一个已知位置增量（如 0.25），读编码器角度变化，求 {@code servoRadPerPos}
- *       （实际转角 ÷ 位置增量）与 {@code encoderRadPerYaw}（编码器转角 ÷ 实际转角），
+ *       读该处电位器角 → 填 {@code bigEncoderZeroRad / smallEncoderZeroRad}；</li>
+ *   <li>给一侧舵机一个已知位置增量（如 0.25），读电位器角度变化，求 {@code servoRadPerPos}
+ *       （实际转角 ÷ 位置增量）与 {@code encoderRadPerYaw}（电位器转角 ÷ 实际转角），
  *       方向不对则取负 {@code servoRadPerPos} 或改 {@code encoderDir}；</li>
  *   <li>设定 {@code servoMinPos / MaxPos} 为机械安全区间，Dashboard 改参实时核对遥测角度。</li>
  * </ol>
@@ -43,14 +43,14 @@ public class TurretPanCalibration extends LinearOpMode {
         final String label;
         final boolean big;
         final Servo servo;
-        final AnalogEncoder encoder;
+        final Potentiometer encoder;
 
         SideCal(HardwareMap hardwareMap, boolean big) {
             this.big = big;
             this.label = big ? "Big" : "Small";
             this.servo = hardwareMap.get(Servo.class,
                     big ? YawController.SERVO_BIG : YawController.SERVO_SMALL);
-            this.encoder = new AnalogEncoder(hardwareMap,
+            this.encoder = new Potentiometer(hardwareMap,
                     big ? YawController.ENCODER_BIG : YawController.ENCODER_SMALL,
                     big ? YawController.bigEncVoltMin : YawController.smallEncVoltMin,
                     big ? YawController.bigEncVoltMax : YawController.smallEncVoltMax,

@@ -154,7 +154,7 @@ public class TeleOpBlueCalibrated extends TeleOpMainBase {
 
     /**
      * 把两个炮台当前物理位置分别定义为 yaw = 0（就地零位标定）：
-     * 以当前绝对编码器角度作为各自的 {@code encoderZeroRad}。
+     * 以当前电位器角度作为各自的 {@code encoderZeroRad}。
      */
     private void zeroTurretHere() {
         turretBig.yawController.getMeasuredYaw();

@@ -6,10 +6,10 @@ import com.acmerobotics.dashboard.telemetry.MultipleTelemetry;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 
-import org.firstinspires.ftc.teamcode.Processors.Sensors.AnalogEncoder;
+import org.firstinspires.ftc.teamcode.Processors.Sensors.Potentiometer;
 
 /**
- * AnalogEncoder 模拟绝对编码器测试 / 标定程序。
+ * Potentiometer 电位器测试 / 标定程序。
  *
  * 每帧调用 update() 采样，实时显示：
  *   Voltage (V)              本帧原始电压
@@ -21,21 +21,21 @@ import org.firstinspires.ftc.teamcode.Processors.Sensors.AnalogEncoder;
  *
  * 标定步骤：
  *   1. 把阀体/关节缓慢转满一圈（0° → 360°），观察 Min / Max voltage 收敛稳定；
- *   2. 把 Min / Max 填入 Dashboard → Config → AnalogEncoderTest 的
+ *   2. 把 Min / Max 填入 Dashboard → Config → PotentiometerTest 的
  *      voltageAtZero / voltageAtFull（方向反了就把两值对调）；
  *   3. 再用 Range angle 对照机械零点核对：0 rad 应为 0°，2π 前应接近 360°。
  *
- * 调参方式：FTC Dashboard → Config → AnalogEncoderTest
+ * 调参方式：FTC Dashboard → Config → PotentiometerTest
  *   voltageAtZero  0 rad 对应的电压（V）
  *   voltageAtFull  2π rad 对应的电压（V）
  *   alpha          EMA 平滑系数 (0, 1]，越接近 1 响应越快、抗噪越差
  *   resetCalibration  置 true 会清空一次 min/max 记录并重置滤波器（仅上升沿生效）
  */
 @Config
-@TeleOp(name = "AnalogEncoderTest", group = "Tests")
-public class AnalogEncoderTest extends LinearOpMode {
+@TeleOp(name = "PotentiometerTest", group = "Tests")
+public class PotentiometerTest extends LinearOpMode {
 
-    /** 编码器模拟口在机器人配置中的设备名（硬件参数，改动需重新 init） */
+    /** 电位器模拟口在机器人配置中的设备名（硬件参数，改动需重新 init） */
     private static final String DEVICE_NAME = "encoder";
 
 
@@ -58,12 +58,12 @@ public class AnalogEncoderTest extends LinearOpMode {
     public void runOpMode() throws InterruptedException {
         telemetry = new MultipleTelemetry(telemetry, FtcDashboard.getInstance().getTelemetry());
 
-        AnalogEncoder encoder = new AnalogEncoder(hardwareMap, DEVICE_NAME,
+        Potentiometer potentiometer = new Potentiometer(hardwareMap, DEVICE_NAME,
                 voltageAtZero, voltageAtFull, clampAlpha(alpha));
 
         telemetry.addData("Device", DEVICE_NAME);
         telemetry.addData("Status", "Initialized");
-        telemetry.addLine("Rotate the encoder a full turn to record Min/Max voltage");
+        telemetry.addLine("Rotate the potentiometer a full turn to record Min/Max voltage");
         telemetry.addLine("Tune voltageAtZero/voltageAtFull/alpha in FTC Dashboard > Config");
         telemetry.update();
 
@@ -79,33 +79,33 @@ public class AnalogEncoderTest extends LinearOpMode {
             if (resetCalibration && !lastResetCalibration) {
                 minVoltage = Double.POSITIVE_INFINITY;
                 maxVoltage = Double.NEGATIVE_INFINITY;
-                encoder.reset();
+                potentiometer.reset();
             }
             lastResetCalibration = resetCalibration;
 
             // Dashboard 参数先应用，再采样（标定区间非法时跳过本帧，避免抛异常）
             if (Math.abs(voltageAtFull - voltageAtZero) >= 1e-3) {
-                encoder.setCalibration(voltageAtZero, voltageAtFull);
+                potentiometer.setCalibration(voltageAtZero, voltageAtFull);
             }
-            encoder.setAlpha(clampAlpha(alpha));
+            potentiometer.setAlpha(clampAlpha(alpha));
 
             // 采样 + 环绕展开 + EMA（必须每帧调用）
-            encoder.update();
-            double voltage = encoder.getVoltage();
+            potentiometer.update();
+            double voltage = potentiometer.getVoltage();
 
             minVoltage = Math.min(minVoltage, voltage);
             maxVoltage = Math.max(maxVoltage, voltage);
 
             // ---- 遥测 ----
             telemetry.addData("Voltage (V)", "%.4f", voltage);
-            telemetry.addData("Encoder angle (rad)", "%.4f", encoder.getAngle());
-            telemetry.addData("Encoder angle (deg)", "%.1f", Math.toDegrees(encoder.getAngle()));
-            telemetry.addData("Raw angle (rad)", "%.4f", encoder.getRawAngle());
+            telemetry.addData("Encoder angle (rad)", "%.4f", potentiometer.getAngle());
+            telemetry.addData("Encoder angle (deg)", "%.1f", Math.toDegrees(potentiometer.getAngle()));
+            telemetry.addData("Raw angle (rad)", "%.4f", potentiometer.getRawAngle());
 
             addRangeTelemetry(minVoltage, maxVoltage, voltage);
 
             telemetry.addData("Calibration", "zero=%.4f V  full=%.4f V", voltageAtZero, voltageAtFull);
-            telemetry.addData("Alpha", "%.3f", encoder.getAlpha());
+            telemetry.addData("Alpha", "%.3f", potentiometer.getAlpha());
             telemetry.update();
         }
     }

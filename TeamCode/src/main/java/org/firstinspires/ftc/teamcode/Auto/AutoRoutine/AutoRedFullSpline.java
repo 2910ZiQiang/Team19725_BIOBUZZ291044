@@ -81,7 +81,8 @@ public class AutoRedFullSpline extends LinearOpMode {
     private MecanumDrive drive;
     private Chassis chassis;
     private Sweeper sweeper;
-    private Turret turret;
+    private Turret turretBig;
+    private Turret turretSmall;
 
     /** 取球点 1 底盘中心目标（铲尖对准 HypParams.EatPoint1） */
     private Pose2d eat1Target;
@@ -103,7 +104,7 @@ public class AutoRedFullSpline extends LinearOpMode {
         chassis = new Chassis(hardwareMap, teamColor, actionRunner, telemetry, startPose, false, true);
         drive = RobotPosition.getInstance().getDrive();
         sweeper = new Sweeper(hardwareMap, telemetry);
-        turret = new Turret(hardwareMap, telemetry,null);
+        turret = new Turret(hardwareMap, telemetry);
 
         // 预先计算两个取球点的底盘中心目标位姿
         Pose2d cur = RobotPosition.getInstance().getPose2d();
@@ -134,7 +135,8 @@ public class AutoRedFullSpline extends LinearOpMode {
             Pose2d pose = RobotPosition.getInstance().getPose2d();
 
             if (!parkScheduled && remainingMs <= HypParams.PARK_TIME_THRESHOLD_MS) {
-                turret.stop();
+                turretBig.stop();
+                turretSmall.stop();
                 sweeper.setStop();
                 sweeper.update();
                 actionRunner.clear();
@@ -148,7 +150,7 @@ public class AutoRedFullSpline extends LinearOpMode {
                 switch (currentState) {
                     case START_SHOOT:
                         if (startShoot && shotsFired < START_SHOTS) {
-                            actionRunner.add(AutoAimAction.opening(drive, turret, turret, sweeper));
+                            actionRunner.add(AutoAimAction.opening(drive, turret, sweeper));
                             shotsFired = START_SHOTS;
                         }
                         currentState = State.TO_EAT_1;
@@ -179,7 +181,7 @@ public class AutoRedFullSpline extends LinearOpMode {
                         break;
 
                     case AIM_1:
-                        actionRunner.add(new AutoAimAction(drive, turret, turret, sweeper));
+                        actionRunner.add(new AutoAimAction(drive, turret, sweeper));
                         currentState = State.TO_EAT_2;
                         break;
 
@@ -209,9 +211,10 @@ public class AutoRedFullSpline extends LinearOpMode {
                         break;
 
                     case AIM_2:
-                        actionRunner.add(new AutoAimAction(drive, turret, turret, sweeper));
+                        actionRunner.add(new AutoAimAction(drive, turret, sweeper));
                         if (!parkScheduled) {
-                            turret.updateStow();
+                            turretBig.updateStow();
+                            turretSmall.updateStow();
                             actionRunner.add(new GoToStopPose(teamColor, drive, stopPose,
                                     RoutineRoutes.outerLaneVia(teamColor, RobotPosition.getInstance().getPose2d(), stopPose)));
                             parkScheduled = true;
@@ -228,7 +231,10 @@ public class AutoRedFullSpline extends LinearOpMode {
 
             actionRunner.update();
 
-            if (parkScheduled) turret.updateStow();
+            if (parkScheduled) {
+                turretBig.updateStow();
+                turretSmall.updateStow();
+            }
 
             telemetry.addData("State", currentState);
             telemetry.addData("Shots", shotsFired + "/" + START_SHOTS);
@@ -237,14 +243,16 @@ public class AutoRedFullSpline extends LinearOpMode {
                     "%.1f / %.1f / %.0f",
                     pose.position.x, pose.position.y,
                     Math.toDegrees(pose.heading.toDouble()));
-            turret.setTelemetry();
+            turretBig.setTelemetry();
+            turretSmall.setTelemetry();
             telemetry.update();
         }
 
         RobotStateStore.savePose(RobotPosition.getInstance().getPose2d());
         sweeper.setStop();
         sweeper.update();
-        turret.stop();
+        turretBig.stop();
+        turretSmall.stop();
         chassis.stop();
         chassis.update(0, 0, 0);
     }

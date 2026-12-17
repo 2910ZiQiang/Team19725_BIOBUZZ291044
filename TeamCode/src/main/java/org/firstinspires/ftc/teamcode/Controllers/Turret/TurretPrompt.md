@@ -1,5 +1,5 @@
 完成Turret包负责控制炮台，要求如下：
-炮台的结构：由一个大球炮台和一个小球炮台组成，两个炮台各自有独立的平转机构（舵机 + 绝对模拟编码器）；每个炮台含一个飞轮、一个由舵机控制的仰角机构（代码中的 `pitchServo`，文档里称"俯仰"）和一个由舵机控制的扳机。
+炮台的结构：由一个大球炮台和一个小球炮台组成，两个炮台各自有独立的平转机构（舵机 + 电位器）；每个炮台含一个飞轮、一个由舵机控制的仰角机构（代码中的 `pitchServo`，文档里称"俯仰"）和一个由舵机控制的扳机。
 各文件功能：
 - Turret.java：单侧炮台控制器（`Turret.Side.BIG` / `Side.SMALL`），调用方持有 `turretBig` / `turretSmall` 两个实例；每帧调用 update 设置状态，直驱重载参数如下：
   - yaw: 本侧目标平转角度
@@ -14,12 +14,12 @@
   另提供重载（语义不同，不要混用）：
   - `update(allowFire, preload, forceRelease)`：自动瞄准，位姿与球门由 `RobotPosition` 提供（球门来自 `getGoalPose()`，优先级：本帧 MT1 非 MIDDLE 观测 > TeleOp GP2.LT/RT 手动设置 > 上一帧保持）；每个炮台独立指向“本炮台位置 → 球门两端点”的两条方向角的平分线（两端点方向约 180° 退化时取垂直于球门线段、指向场地中心 `(0,0)` 所在半侧的方向），行为见 AutoAimPrompt.md
   - `updateManual(yawRate, pitch, speed, trigger)`：手动瞄准，输入是**平转角速度**（弧度/秒，逆时针为正），由 `Turret` 积分成被维持的角度，再按 RELATIVE / ABSOLUTE / GOAL 三种模式映射成车体相对 yaw
-- YawController.java：单侧平转控制（`yawBig + encoderBig` / `yawSmall + encoderSmall`），提供 update 函数，每帧调用设置目标平转角度，钳制到预设范围内，换算为舵机位置直接下发（`servo.setPosition`），用绝对模拟编码器（`AnalogEncoder`）读数换算实测 yaw 并做连续帧到位判定
+- YawController.java：单侧平转控制（`yawBig + encoderBig` / `yawSmall + encoderSmall`），提供 update 函数，每帧调用设置目标平转角度，钳制到预设范围内，换算为舵机位置直接下发（`servo.setPosition`），用电位器（`Potentiometer`）读数换算实测 yaw 并做连续帧到位判定
     超参数：
   - yawRange: 平转机构最大角度绝对值，单位为弧度
   - bigServoZeroPos / smallServoZeroPos、bigServoRadPerPos / smallServoRadPerPos、big/smallServoMinPos / MaxPos: 舵机零位、每位置弧度、安全限位
-  - bigEncoderZeroRad / smallEncoderZeroRad、bigEncoderRadPerYaw / smallEncoderRadPerYaw、bigEncoderDir / smallEncoderDir: 编码器零位、传动比、方向
-  - bigEncVoltMin/Max、smallEncVoltMin/Max、encoderAlpha: 编码器电压标定与 EMA 系数
+  - bigEncoderZeroRad / smallEncoderZeroRad、bigEncoderRadPerYaw / smallEncoderRadPerYaw、bigEncoderDir / smallEncoderDir: 电位器零位、传动比、方向
+  - bigEncVoltMin/Max、smallEncVoltMin/Max、encoderAlpha: 电位器电压标定与 EMA 系数
   - targetDeadbandRad: 目标死区，抑制舵机逐帧微抖
   - onTargetToleranceRad / onTargetFrames: 到位判据（位置容差、连续满足帧数），用于判断是否允许发射
 - Shooter.java：负责单个发射器的控制，提供一个 update 函数，每帧调用设置目标速度、舵机位置和扳机状态，钳制到可用范围后，**飞轮用 `utility/Shooter/FlywheelCalculator`（第 4 代控制律，已不再使用 PIDSVA）**做速度闭环，俯仰与扳机舵机直接下发位置。

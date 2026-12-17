@@ -7,14 +7,14 @@ import org.firstinspires.ftc.teamcode.utility.Vector2D;
 import org.firstinspires.ftc.teamcode.utility.filter.EMA;
 
 /**
- * 模拟绝对编码器：把"电压随角度线性变化"的绝对式编码器（如 AS5600、MA3、
- * REV 通孔编码器的模拟输出）封装成实时角度量，输出单位为弧度。
+ * 电位器：把"电压随角度线性变化"的电位器（如 AS5600、MA3、
+ * REV 通孔电位器的模拟输出）封装成实时角度量，输出单位为弧度。
  *
  * 标定约定（两个端点电压由实测得到，可用 AnalogTest 读出）：
  *   voltageAtZero  → 0 rad
  *   voltageAtFull  → 2π rad（360°）
  *   中间按电压线性插值；超出该区间的读数按端点钳位。
- *   把两个电压值颠倒配置即可反转角度方向，用于适配反向安装的编码器。
+ *   把两个电压值颠倒配置即可反转角度方向，用于适配反向安装的电位器。
  *
  * 角度环绕处理：
  *   原始角度在 [0, 2π) 内会从 2π 跳回 0，直接对角度做 EMA 会在跨越 0 时
@@ -24,16 +24,16 @@ import org.firstinspires.ftc.teamcode.utility.filter.EMA;
  *   该做法要求每帧转过的角度小于 π，否则采样混叠，任何算法都无法还原方向。
  *
  * 用法（OpMode 主循环中，每帧调用 update()）：
- *   AnalogEncoder turretEncoder =
- *           new AnalogEncoder(hardwareMap, "turretEncoder", 0.32, 2.98, 0.8);
+ *   Potentiometer turretPotentiometer =
+ *           new Potentiometer(hardwareMap, "turretPotentiometer", 0.32, 2.98, 0.8);
  *   while (opModeIsActive()) {
- *       turretEncoder.update();                    // 采样 + 环绕展开 + EMA
- *       double theta = turretEncoder.getAngle();   // 滤波角度 [0, 2π)
+ *       turretPotentiometer.update();                    // 采样 + 环绕展开 + EMA
+ *       double theta = turretPotentiometer.getAngle();   // 滤波角度 [0, 2π)
  *   }
  */
 
 //白：max=3.239，min=0.014 蓝：max=3.236，min=0.013
-public class AnalogEncoder {
+public class Potentiometer {
 
     private static final double TWO_PI = 2 * Math.PI;
 
@@ -66,7 +66,7 @@ public class AnalogEncoder {
     private double filteredAngle;
 
     /**
-     * 指定标定电压与平滑系数创建编码器
+     * 指定标定电压与平滑系数创建电位器
      *
      * @param hardwareMap   硬件映射表
      * @param deviceName    模拟输入在配置中的设备名
@@ -74,20 +74,20 @@ public class AnalogEncoder {
      * @param voltageAtFull 2π rad 对应的电压（V）
      * @param alpha         EMA 平滑系数，范围 (0, 1]
      */
-    public AnalogEncoder(HardwareMap hardwareMap, String deviceName,
+    public Potentiometer(HardwareMap hardwareMap, String deviceName,
                          double voltageAtZero, double voltageAtFull, double alpha) {
         this(hardwareMap.get(AnalogInput.class, deviceName), voltageAtZero, voltageAtFull, alpha);
     }
 
     /**
-     * 指定标定电压，使用默认平滑系数创建编码器
+     * 指定标定电压，使用默认平滑系数创建电位器
      *
      * @param hardwareMap   硬件映射表
      * @param deviceName    模拟输入在配置中的设备名
      * @param voltageAtZero 0 rad 对应的电压（V）
      * @param voltageAtFull 2π rad 对应的电压（V）
      */
-    public AnalogEncoder(HardwareMap hardwareMap, String deviceName,
+    public Potentiometer(HardwareMap hardwareMap, String deviceName,
                          double voltageAtZero, double voltageAtFull) {
         this(hardwareMap, deviceName, voltageAtZero, voltageAtFull, DEFAULT_ALPHA);
     }
@@ -98,7 +98,7 @@ public class AnalogEncoder {
      * @param voltageAtFull 2π rad 对应的电压（V）
      * @param alpha         EMA 平滑系数，范围 (0, 1]
      */
-    public AnalogEncoder(AnalogInput analogInput,
+    public Potentiometer(AnalogInput analogInput,
                          double voltageAtZero, double voltageAtFull, double alpha) {
         checkCalibration(voltageAtZero, voltageAtFull);
         this.analogInput = analogInput;
