@@ -132,6 +132,13 @@ public class HypParams {
      */
     public static double chassisHalfLengthIn = 8.81968504;
 
+     /**
+     * 底盘半宽（英寸）：底盘中心到左右侧中点的距离。
+     * 与 {@link #chassisHalfLengthIn} 一起构成底盘外接矩形，用于判定「整机轮廓完全进入区域」。
+     * <p>实机测量（2026-12 标定）：半宽 217 mm ≈ 8.54 in。
+     */
+    public static double chassisHalfWidthIn = 8.54330709;
+
     /**
      * 铲子放下后，铲尖超出「底盘最前端中点」的距离（英寸）。
      *
@@ -196,13 +203,6 @@ public class HypParams {
      * todo: 实机标定
      */
     public static Pose2d GroundSweepEndBlue = new Pose2d(36, 48, 0);
-
-    /**
-     * 底盘半宽（英寸）：底盘中心到左右侧中点的距离。
-     * 与 {@link #chassisHalfLengthIn} 一起构成底盘外接矩形，用于判定「整机轮廓完全进入区域」。
-     * <p>实机测量（2026-12 标定）：半宽 217 mm ≈ 8.54 in。
-     */
-    public static double chassisHalfWidthIn = 8.54330709;
 
     /**
      * Hive 正下方矩形区域（红队）：(24,-25)、(24,-1)、(-24,-1)、(-24,-25)。

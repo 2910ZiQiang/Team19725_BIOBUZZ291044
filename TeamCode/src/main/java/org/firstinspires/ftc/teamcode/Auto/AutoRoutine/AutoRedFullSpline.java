@@ -104,7 +104,8 @@ public class AutoRedFullSpline extends LinearOpMode {
         chassis = new Chassis(hardwareMap, teamColor, actionRunner, telemetry, startPose, false, true);
         drive = RobotPosition.getInstance().getDrive();
         sweeper = new Sweeper(hardwareMap, telemetry);
-        turret = new Turret(hardwareMap, telemetry);
+        turretBig = new Turret(hardwareMap, telemetry, Turret.Side.BIG);
+        turretSmall = new Turret(hardwareMap, telemetry, Turret.Side.SMALL);
 
         // 预先计算两个取球点的底盘中心目标位姿
         Pose2d cur = RobotPosition.getInstance().getPose2d();
@@ -150,7 +151,7 @@ public class AutoRedFullSpline extends LinearOpMode {
                 switch (currentState) {
                     case START_SHOOT:
                         if (startShoot && shotsFired < START_SHOTS) {
-                            actionRunner.add(AutoAimAction.opening(drive, turret, sweeper));
+                            actionRunner.add(AutoAimAction.opening(drive, turretBig, turretSmall, sweeper));
                             shotsFired = START_SHOTS;
                         }
                         currentState = State.TO_EAT_1;
@@ -181,7 +182,7 @@ public class AutoRedFullSpline extends LinearOpMode {
                         break;
 
                     case AIM_1:
-                        actionRunner.add(new AutoAimAction(drive, turret, sweeper));
+                        actionRunner.add(new AutoAimAction(drive, turretBig, turretSmall, sweeper));
                         currentState = State.TO_EAT_2;
                         break;
 
@@ -211,7 +212,7 @@ public class AutoRedFullSpline extends LinearOpMode {
                         break;
 
                     case AIM_2:
-                        actionRunner.add(new AutoAimAction(drive, turret, sweeper));
+                        actionRunner.add(new AutoAimAction(drive, turretBig, turretSmall, sweeper));
                         if (!parkScheduled) {
                             turretBig.updateStow();
                             turretSmall.updateStow();
