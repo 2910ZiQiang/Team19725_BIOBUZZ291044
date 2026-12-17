@@ -14,6 +14,7 @@ import com.acmerobotics.roadrunner.PoseVelocity2dDual;
 import com.acmerobotics.roadrunner.Time;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
+import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.Servo;
@@ -74,7 +75,7 @@ import java.util.Locale;
  *   <li>初始化异常不再让 OpMode 直接崩溃，而是在 Init 界面显示失败原因。</li>
  * </ul>
  */
-@Autonomous(name = "Cal: Chassis SVA/PID", group = "Calibration")
+@TeleOp(name = "Cal: Chassis SVA/PID", group = "Calibration")
 public class AutomaticChassisCalibration extends LinearOpMode {
 
     /** 标定参数（FTC Dashboard 可调、可保存）。 */
@@ -173,6 +174,13 @@ public class AutomaticChassisCalibration extends LinearOpMode {
 
     // ---- 手柄边沿 ----
     private boolean prevY, prevB, skipRequested, abortRequested;
+    /** Y 键需要连续按住超过该时间才触发急停（ms），避免手柄干扰瞬态误触发 */
+    private static final long ABORT_HOLD_MS = 500;
+    private long yHoldStartMs = -1;
+
+    // ---- 遥测节流：避免每帧都 update / 发 packet，防止通信栈过载 ----
+    private static final long PACKET_MIN_INTERVAL_MS = 50;
+    private long lastPacketMs = 0;
 
     // ---- 采样与结果 ----
     private final List<CalibrationSample> allSamples = new ArrayList<>();
@@ -242,42 +250,50 @@ public class AutomaticChassisCalibration extends LinearOpMode {
         warmUp();
         sessionDir = CalibrationExporter.newSessionDir();
 
-        // ================= 依次执行各阶段 =================
-        runSvaRamp();
-        if (!abortRequested) runKa();
-        if (!abortRequested) runFeedbackStep(Phase.FB_AXIAL);
-        if (!abortRequested) runFeedbackStep(Phase.FB_LATERAL);
-        if (!abortRequested) runFeedbackStep(Phase.FB_HEADING);
-        if (!abortRequested) runAccelSlip();
-        if (!abortRequested) runAngular();
+        // ================= 依次执行各阶段（try/finally 保证任何情况下都能导出 + 刹车） =================
+        try {
+            runSvaRamp();
+            if (!abortRequested) runKa();
+            if (!abortRequested) runFeedbackStep(Phase.FB_AXIAL);
+            if (!abortRequested) runFeedbackStep(Phase.FB_LATERAL);
+            if (!abortRequested) runFeedbackStep(Phase.FB_HEADING);
+            if (!abortRequested) runAccelSlip();
+            if (!abortRequested) runAngular();
+        } finally {
+            stopMotors();
+        }
 
-        stopMotors();
-        phaseTimer.reset();
-
-        // ================= 导出与显示建议值 =================
-        exportAndShowSuggestions();
+        // ================= 即使 abortRequested，也要基于已有数据导出 + 显示建议值 =================
+        try {
+            exportAndShowSuggestions();
+        } catch (Throwable t) {
+            RobotLog.ee("Cal", "导出失败: " + t.getMessage(), t);
+        }
 
         // 保持显示，等待操作手抄录 / 导出
-        while (opModeIsActive()) {
-            pollGamepad();
-            if (abortRequested) {
-                break;
+        try {
+            while (opModeIsActive()) {
+                pollGamepad();
+                if (abortRequested) {
+                    break;
+                }
+                updatePose();
+                showSuggestionTelemetry(true);
+                TelemetryPacket packet = new TelemetryPacket();
+                packet.put("cal_done", 1);
+                dashboard.sendTelemetryPacket(packet);
+                telemetry.update();
+                sleep(50);
             }
-            updatePose();
-            showSuggestionTelemetry(true);
-            TelemetryPacket packet = new TelemetryPacket();
-            packet.put("cal_done", 1);
-            dashboard.sendTelemetryPacket(packet);
-            telemetry.update();
-            sleep(50);
-        }
-        stopMotors();
-        // 标定结束：重新落下机械刹车，避免机器人被推动
-        if (brakeServoL != null) {
-            brakeServoL.setPosition(Chassis.BrakeDownPosL);
-        }
-        if (brakeServoR != null) {
-            brakeServoR.setPosition(Chassis.BrakeDownPosR);
+        } finally {
+            stopMotors();
+            // 标定结束：重新落下机械刹车，避免机器人被推动
+            if (brakeServoL != null) {
+                brakeServoL.setPosition(Chassis.BrakeDownPosL);
+            }
+            if (brakeServoR != null) {
+                brakeServoR.setPosition(Chassis.BrakeDownPosR);
+            }
         }
     }
 
@@ -372,12 +388,16 @@ public class AutomaticChassisCalibration extends LinearOpMode {
             updatePose();
             setForwardPower(Cal.WARMUP_POWER);
             updateEstimators();
+            sleep(1);  // 让出 CPU，避免 watchdog
         }
         setForwardPower(0);
     }
 
     /**
      * 单帧推进：推进定位器、读手柄、处理跳过 / 急停。
+     *
+     * <p>末尾的 {@code sleep(1)} 让出主线程给 FTC 框架的 watchdog / 通信栈，
+     * 避免裸速循环几秒后触发 RC  watchdog 导致 OpMode 被强制终止。
      *
      * @return {@code false} 表示本阶段应立即结束（跳过或急停）
      */
@@ -388,18 +408,33 @@ public class AutomaticChassisCalibration extends LinearOpMode {
             stopMotors();
             return false;
         }
+        // 让出 CPU 1ms：FTC LinearOpMode 要求周期性让出，否则 watchdog 会在几秒后触发
+        sleep(1);
         return true;
     }
 
     private void pollGamepad() {
         boolean y = gamepad1.y;
         boolean b = gamepad1.b;
-        if (y && !prevY) {
-            abortRequested = true;
-        }
+
+        // B 键：跳过当前阶段（边沿触发即可，瞬时按下足够）
         if (b && !prevB) {
             skipRequested = true;
         }
+
+        // Y 键：急停终止，要求持续按住 ABORT_HOLD_MS 才能生效
+        // 避免手柄无线干扰导致的瞬态抖动误触发
+        long now = System.currentTimeMillis();
+        if (y) {
+            if (yHoldStartMs < 0) {
+                yHoldStartMs = now;
+            } else if (now - yHoldStartMs >= ABORT_HOLD_MS) {
+                abortRequested = true;
+            }
+        } else {
+            yHoldStartMs = -1;  // 松开即重置计时
+        }
+
         prevY = y;
         prevB = b;
     }
@@ -999,10 +1034,17 @@ public class AutomaticChassisCalibration extends LinearOpMode {
     }
 
     // ==================================================================================
-    // 单包遥测 / Dashboard 曲线（每帧仅发 1 个 packet，避免覆盖场地图）
+    // 单包遥测 / Dashboard 曲线（节流发送：避免高频循环导致通信栈过载）
     // ==================================================================================
 
     private void sendPacket(String phase, double measured, double model, double residual, double extra) {
+        long now = System.currentTimeMillis();
+        if (now - lastPacketMs < PACKET_MIN_INTERVAL_MS) {
+            // 尚未到达节流时间，本帧不发送——让主循环快速推进采样逻辑
+            return;
+        }
+        lastPacketMs = now;
+
         // 每帧只发一个新的 packet，避免复用 packet 造成键值/绘图残留
         TelemetryPacket packet = new TelemetryPacket();
         packet.put("measured", measured);

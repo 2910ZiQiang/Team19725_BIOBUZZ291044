@@ -105,7 +105,7 @@ public class AutoBlueFullSpline extends LinearOpMode {
         chassis = new Chassis(hardwareMap, teamColor, actionRunner, telemetry, startPose, false, true);
         drive = RobotPosition.getInstance().getDrive();
         sweeper = new Sweeper(hardwareMap, telemetry);
-        turret = new Turret(hardwareMap, telemetry);
+        turret = new Turret(hardwareMap, telemetry,null);
 
         // 预先计算两个取球点的底盘中心目标位姿
         Pose2d cur = RobotPosition.getInstance().getPose2d();
@@ -150,7 +150,7 @@ public class AutoBlueFullSpline extends LinearOpMode {
                 switch (currentState) {
                     case START_SHOOT:
                         if (startShoot && shotsFired < START_SHOTS) {
-                            actionRunner.add(AutoAimAction.opening(drive, turret, sweeper));
+                            actionRunner.add(AutoAimAction.opening(drive, turret,turret, sweeper));
                             shotsFired = START_SHOTS;
                         }
                         currentState = State.TO_EAT_1;
@@ -181,7 +181,7 @@ public class AutoBlueFullSpline extends LinearOpMode {
                         break;
 
                     case AIM_1:
-                        actionRunner.add(new AutoAimAction(drive, turret, sweeper));
+                        actionRunner.add(new AutoAimAction(drive, turret, turret, sweeper));
                         currentState = State.TO_EAT_2;
                         break;
 
@@ -211,7 +211,7 @@ public class AutoBlueFullSpline extends LinearOpMode {
                         break;
 
                     case AIM_2:
-                        actionRunner.add(new AutoAimAction(drive, turret, sweeper));
+                        actionRunner.add(new AutoAimAction(drive, turret, turret, sweeper));
                         if (!parkScheduled) {
                             turret.updateStow();
                             actionRunner.add(new GoToStopPose(teamColor, drive, stopPose,
